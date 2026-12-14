@@ -112,7 +112,7 @@ public static class A75RgbTrial
                     throw new InvalidOperationException("An additional Fn/Fn2 assignment is blocked by the current permission. Enable the required option or restore the assignment locally. Original special keys and non-Default layers remain protected.");
                 continue;
             }
-            if(!CanEditRemap(id/128,id%128) || !A75CapturedProtocol.IsSupportedHidUsage(value))
+            if(!CanEditRemap(id/128,id%128) || !A75CapturedProtocol.IsSupportedDestination(value))
                 throw new ArgumentException($"Protected shortcut or unsupported remap at layer {id/128}, slot {id%128:X2}. Restore that assignment locally before applying.");
         }
         return draft.BuildRemap().Snapshot();

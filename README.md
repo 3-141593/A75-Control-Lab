@@ -15,7 +15,7 @@
 
 A75 Control Lab is an unofficial fork of [svumo/DrunkDeer-Control](https://github.com/svumo/DrunkDeer-Control), tailored specifically to the original A75. It combines a unified dark keyboard editor with locally saved profiles and automatic switching by hotkey or foreground application.
 
-> **Original A75 only.** This project is not affiliated with DrunkDeer. The current source is **v1.0.0-rc.8**, a release candidate. Hardware behavior has been tested on the development keyboard; other firmware versions and configurations are not guaranteed. Do not flash or downgrade your keyboard just to use this utility.
+> **Original A75 only.** This project is not affiliated with DrunkDeer. The current source is **v1.0.0-rc.9**, a release candidate. Hardware behavior has been tested on the development keyboard; other firmware versions and configurations are not guaranteed. Do not flash or downgrade your keyboard just to use this utility.
 
 <!-- SCREENSHOTS: Add docs/screenshots/performance.png and uncomment the next line.
 ![Performance editor](docs/screenshots/performance.png)
@@ -111,7 +111,7 @@ The synchronization cache reflects **successfully transmitted packets**, not ind
 - Rapid Trigger is global on this target; individual RT-off is not supported. Downstroke sensitivity is limited by remaining configured travel, with a captured 0.01 mm floor at AP 2.0 mm. This floor is not RT-off.
 - Last Win and RDT support one distinct letter-key pair per profile; the paired keys must retain their normal Default mappings. Multiple pairs are not validated.
 - Additional physical Fn/Fn2 destinations are experimental and excluded from unattended full-profile switching. Some combinations can change USB OS mode or trigger a reset.
-- Newly unlocked navigation/modifier remaps use captured table positions and standard entry formats; physical behavior still needs testing. The Large keys and Modifiers menus include App/Menu, ISO/non-US keyboard usages and Right Ctrl. Multimedia (consumer-page) remapping is not yet supported; it requires a capture of the original A75 firmware encoding.
+- Newly unlocked navigation/modifier remaps use captured table positions and standard entry formats; physical behavior still needs testing. The Large keys and Modifiers menus include App/Menu, ISO/non-US keyboard usages and Right Ctrl. Seven multimedia destinations use captured original-A75 firmware commands; physical behavior of these new assignments still needs testing.
 - Turbo Mode, native mode-function remapping and volume-knob customization are not supported. The End key performance-slot discrepancy (99 vs 100) remains unresolved.
 - Do not use the official driver concurrently. Tracking or configuration can fail if another application accesses the same HID interface.
 - USB writes are not atomic. An interrupted operation can leave partially applied settings; failures disable automatic switching for the session. No firmware flashing or automatic upstream updates are provided.

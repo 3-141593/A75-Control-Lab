@@ -84,6 +84,7 @@ internal sealed class A75ProtocolPreview : System.Windows.Controls.UserControl
     private static string LayerName(int n)=>n switch{1=>"Default",2=>"Fn",_=>"Fn2"};
     private static string UsageName(int u)=>u switch
     {
+        0x190=>"Volume +",0x191=>"Volume −",0x192=>"Mute",0x193=>"Play / Pause",0x194=>"Stop",0x195=>"Previous track",0x196=>"Next track",
         >=0x59 and <=0x61=>$"Num {u-0x58}",0x62=>"Num 0",0x63=>"Num .",0x53=>"Num Lock",0x54=>"Num /",0x55=>"Num *",0x56=>"Num -",0x57=>"Num +",0x58=>"Num Enter",_=>RemapDrawer.HidUsageLabel((byte)u)
     };
     private static TextBlock Text(string text,int size=13,Brush? fg=null,bool bold=false)=>new(){Style=null,Text=text,Foreground=fg??Ink,FontSize=size,FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal,TextWrapping=TextWrapping.Wrap};
@@ -320,8 +321,13 @@ internal sealed class A75ProtocolPreview : System.Windows.Controls.UserControl
         var num=new Grid{HorizontalAlignment=HorizontalAlignment.Left};for(int i=0;i<4;i++)num.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(90)});for(int i=0;i<5;i++)num.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
         int[][] rows=[[0x53,0x54,0x55,0x56],[0x5f,0x60,0x61,0x57],[0x5c,0x5d,0x5e],[0x59,0x5a,0x5b,0x58],[0x62,0x63]];
         for(int r=0;r<rows.Length;r++)for(int c=0;c<rows[r].Length;c++){int u=rows[r][c];int col=r==4&&c==1?2:c;var b=Btn(u==0x53?"Num Lock":UsageName(u).Replace("Num ",""),()=>Assign(u));b.Padding=new Thickness(4,7,4,7);if(u==0x53)b.FontSize=12;b.ToolTip=$"{UsageName(u)} · HID 0x{u:X2}";Grid.SetRow(b,r);Grid.SetColumn(b,col);if(r==4&&c==0)Grid.SetColumnSpan(b,2);if(r==1&&c==3||r==3&&c==3)Grid.SetRowSpan(b,2);num.Children.Add(b);}numPanel.Children.Add(num);
+        var media=new WrapPanel();
+        foreach(int u in new[]{0x190,0x191,0x195,0x196,0x192,0x193,0x194})
+        {
+            int v=u;var b=Btn(UsageName(v),()=>Assign(v));b.ToolTip="Native multimedia key";media.Children.Add(b);
+        }
         var categories=new WrapPanel();var categoryBody=new StackPanel();
-        var pages=new[]{("Keyboard",(UIElement)dest),("Numpad",(UIElement)numPanel),("Large keys",(UIElement)extra),("Modifiers",(UIElement)modifiers)};
+        var pages=new[]{("Keyboard",(UIElement)dest),("Numpad",(UIElement)numPanel),("Large keys",(UIElement)extra),("Modifiers",(UIElement)modifiers),("Multimedia",(UIElement)media)};
         var categoryButtons=new List<Button>();
         void SelectCategory(int index){categoryBody.Children.Clear();categoryBody.Children.Add(pages[index].Item2);for(int i=0;i<categoryButtons.Count;i++)Highlight(categoryButtons[i],i==index);}
         for(int i=0;i<pages.Length;i++){int n=i;var b=Btn(pages[i].Item1,()=>SelectCategory(n));categoryButtons.Add(b);categories.Children.Add(b);}

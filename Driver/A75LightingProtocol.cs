@@ -76,6 +76,7 @@ public sealed record A75Draft
             int layer=key/128, slot=key%128;
             if(layer<1 || layer>3 || !A75CapturedProtocol.CanEditHidSlot(layer,slot)) throw new ArgumentException("Invalid remap slot");
             if(value is -2 or -3){if(layer!=1)throw new ArgumentException("Fn assignment must use default layer");p.AssignAdditionalFn(slot,value==-3);}
+            else if(A75CapturedProtocol.IsSupportedMediaUsage(value))p.AssignMedia(layer,slot,value);
             else {if(!A75CapturedProtocol.IsSupportedHidUsage(value))throw new ArgumentException("Invalid HID usage");p.AssignHid(layer,slot,(byte)value);}
         }
         return p;

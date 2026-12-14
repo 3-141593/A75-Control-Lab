@@ -81,6 +81,10 @@ public sealed class A75CapturedProtocol
     // Standard keyboard-page usages only. Consumer/media controls use a different
     // legacy firmware encoding and must not be passed to this builder as HID keys.
     public static bool IsSupportedHidUsage(int usage) => usage is >=4 and <=0x65 or >=0xe0 and <=0xe6;
+    // Store consumer actions in a separate destination namespace, not as keyboard HID usages.
+    // 0x90..0x96 are the exact legacy command bytes captured on firmware 0x0027.
+    public static bool IsSupportedMediaUsage(int usage) => usage is >=0x190 and <=0x196;
+    public static bool IsSupportedDestination(int usage) => IsSupportedHidUsage(usage) || IsSupportedMediaUsage(usage);
     public static int DestinationUsage(int slot) => IsOrdinarySlot(slot) ? DefaultUsage(slot) : slot switch
     {
         36=>0x4a,57=>0x4b,78=>0x4e,84=>0xe1,97=>0xe5,
@@ -88,7 +92,9 @@ public sealed class A75CapturedProtocol
     };
     public static int EntryUsage(byte[] entry)
     {
-        if(entry.Length!=6 || entry[1]!=0xfc || entry[4]!=0 || entry[5]!=0)return -1;
+        if(entry.Length!=6 || entry[4]!=0 || entry[5]!=0)return -1;
+        if(entry[1] is >=0x90 and <=0x96 && entry[2]==0 && entry[3]==0)return 0x100+entry[1];
+        if(entry[1]!=0xfc)return -1;
         if(entry[2]==0 && IsSupportedHidUsage(entry[3]))return entry[3];
         if(entry[3]!=0)return -1;
         return entry[2] switch {1=>0xe0,2=>0xe1,4=>0xe2,8=>0xe4,32=>0xe5,64=>0xe6,_=>-1};
@@ -112,6 +118,12 @@ public sealed class A75CapturedProtocol
     {
         if (!CanEditHidSlot(layer,slot) || !IsSupportedHidUsage(usage)) throw new ArgumentException("Unsupported key or usage");
         var (p,o) = Location(layer,slot); HidEntry(slot,usage).CopyTo(packets[p],o);
+    }
+    public void AssignMedia(int layer,int slot,int usage)
+    {
+        if(!CanEditHidSlot(layer,slot) || !IsSupportedMediaUsage(usage))throw new ArgumentException("Unsupported media destination or protected key");
+        var (p,o)=Location(layer,slot);
+        new byte[]{(byte)slot,(byte)(usage-0x100),0,0,0,0}.CopyTo(packets[p],o);
     }
     public void AssignAdditionalFn(int slot,bool fn2)
     {

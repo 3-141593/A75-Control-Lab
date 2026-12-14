@@ -120,6 +120,30 @@ public sealed class A75HardwareTrialTests
         var draft=new A75Draft();draft.Remaps[128+43]=usage;
         Assert.Throws<ArgumentException>(()=>A75RgbTrial.PlanRemap(draft));
     }
+    [Fact] public void MultimediaCaptureMatchesAllSevenAssignments()
+    {
+        int[] commands=[0x90,0x91,0x95,0x96,0x92,0x93,0x94];
+        var draft=new A75Draft();var expected=A75CapturedProtocol.Baseline();
+        for(int i=0;i<commands.Length;i++)
+        {
+            int slot=43+i;draft.Remaps[256+slot]=0x100+commands[i];
+            new byte[]{(byte)slot,(byte)commands[i],0,0,0,0}.CopyTo(expected[14+slot/9],6+slot%9*6);
+        }
+        Assert.Equal(expected.Select(Convert.ToHexString),A75RgbTrial.PlanRemap(draft).Select(Convert.ToHexString));
+        var restored=JsonSerializer.Deserialize<A75Draft>(JsonSerializer.Serialize(draft))!.BuildRemap();
+        for(int i=0;i<commands.Length;i++)Assert.Equal(0x100+commands[i],A75CapturedProtocol.EntryUsage(restored.Entry(2,43+i)));
+    }
+    [Theory] [InlineData(0x18f)] [InlineData(0x197)] [InlineData(0x90)]
+    public void UnknownMediaCommandsAreRejected(int usage)
+    {
+        var d=new A75Draft();d.Remaps[256+43]=usage;
+        Assert.Throws<ArgumentException>(()=>A75RgbTrial.PlanRemap(d));
+    }
+    [Fact] public void MediaRemapsKeepReservedSlotsProtected()
+    {
+        var d=new A75Draft();d.Remaps[384+92]=0x190;
+        Assert.Throws<ArgumentException>(()=>A75RgbTrial.PlanRemap(d));
+    }
     [Fact] public void EveryOrdinaryKeyRejectsAdditionalFnDestinationsInEveryLayer()
     {
         var slots=Enumerable.Range(0,126).Where(A75CapturedProtocol.IsOrdinarySlot).ToArray();

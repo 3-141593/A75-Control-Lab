@@ -34,7 +34,7 @@ public partial class Program
         if (args.Contains("--a75-protocol-preview"))
         {
             var previewApp = new System.Windows.Application();
-            previewApp.Run(new System.Windows.Window { Title="A75 Control Lab v1.0 RC8 — Offline editor", Width=1120, Height=860, MinWidth=680, MinHeight=530, Content=new A75ProtocolPreview() });
+            previewApp.Run(new System.Windows.Window { Title="A75 Control Lab v1.0 RC9 — Offline editor", Width=1120, Height=860, MinWidth=680, MinHeight=530, Content=new A75ProtocolPreview() });
             return;
         }
         using var mutex = new Mutex(true, MutexName, out bool createdNew);
