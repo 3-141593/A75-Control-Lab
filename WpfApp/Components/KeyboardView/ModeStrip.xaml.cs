@@ -20,6 +20,8 @@ public partial class ModeStrip : UserControl
     // Original XAML tooltips, captured on first use so turning the limit off
     // restores them (Turbo / Keystroke Tracking have their own help text).
     private Dictionary<System.Windows.Controls.Primitives.ToggleButton, object?>? _originalTips;
+    private bool _a75TrackingAvailable;
+    private bool _limitedBoard;
 
     // Narrow windows: drop the one-line descriptions under each card title so
     // the three cards stay readable side by side. The card tooltips still
@@ -42,11 +44,12 @@ public partial class ModeStrip : UserControl
 
     public void SetLimitedBoard(bool limited)
     {
+        _limitedBoard=limited;
         var toggles = new System.Windows.Controls.Primitives.ToggleButton[] { RtToggle, RdtToggle, LwToggle, TurboToggle, KeystrokeToggle };
-        _originalTips ??= toggles.ToDictionary(t => t, t => t.ToolTip);
+        _originalTips ??= toggles.ToDictionary(t => t, t => (object?)t.ToolTip);
         foreach (var t in toggles)
         {
-            t.IsEnabled = !limited;
+            t.IsEnabled = !limited && (t != KeystrokeToggle || _a75TrackingAvailable);
             System.Windows.Controls.ToolTipService.SetShowOnDisabled(t, true);
             t.ToolTip = limited
                 ? "Not available on the A75 Ultra yet. Set Rapid Trigger per key in the key panel."
@@ -142,13 +145,22 @@ public partial class ModeStrip : UserControl
         set { _rtKeyCount = value; UpdateRtNoKeysHint(); }
     }
 
+    private bool _globalOnly;
+    internal void UseGlobalRapidTrigger() { _globalOnly = true; UpdateRtNoKeysHint(); }
+
     private void UpdateRtNoKeysHint()
     {
         if (RtNoKeysHint is null) return;
         bool on = RtToggle.IsChecked == true;
+        if (_globalOnly)
+        {
+            RtNoKeysHint.Text = on ? "Active for all keys. Key labels: ↓ downstroke, ↑ upstroke (mm). Select keys to adjust." : "Off for all keys. Sensitivity settings are retained.";
+            RtNoKeysHint.Visibility = Visibility.Visible;
+            return;
+        }
         if (on && _rtKeyCount == 0)
         {
-            RtNoKeysHint.Text = "No keys use it yet — select keys, then turn on “Use Rapid Trigger on these keys” in the right panel.";
+            RtNoKeysHint.Text = "Select all keys and set nonzero RT sensitivities before applying global Rapid Trigger.";
             RtNoKeysHint.Visibility = Visibility.Visible;
         }
         else if (!on && _rtKeyCount > 0)
@@ -259,6 +271,14 @@ public partial class ModeStrip : UserControl
     {
         ResetAllClicked?.Invoke(this, EventArgs.Empty);
     }
+
+    internal void SetA75TrackingAvailable(bool available)
+    {
+        _a75TrackingAvailable=available;
+        KeystrokeToggle.IsEnabled=available && !_limitedBoard;
+    }
+
+    internal void HideLegacyRemapButton() => ResetAllRemapsButton.Visibility = Visibility.Collapsed;
 
     private void ResetAllRemapsButton_Click(object sender, RoutedEventArgs e)
     {

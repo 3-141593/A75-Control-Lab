@@ -1,0 +1,50 @@
+A75 v0.13 — targeted official-driver captures
+===========================================
+This is only needed for features still locked in A75 Control Lab.
+Close the desktop app completely (including tray). Keep a backup of your
+settings, and use the original Fn/Fn2 keys; do not test additional Fn keys.
+Open https://drunkdeer.keybord.net.cn/drunk/index.html in Chrome/Edge.
+Use a temporary profile if available. Start with all advanced modes OFF.
+
+Open capture-performance.js in Notepad. Review and copy the whole script.
+Paste into the official page's DevTools Console (Ctrl+Shift+J). This script
+observes existing official WebHID traffic and does not send any commands.
+It records only the original A75 vendor report; during tracking labels it
+also records analog depth reports for up to 15 seconds. Do not type private
+information while capturing. If another capture is active, stop it first.
+
+Each row: run a75Perf.start("label"), do the described action using the
+official UI, save to keyboard if necessary, then run a75Perf.stop().
+Use a fresh label ending in -retry if an action needs repeating.
+
+rt-on         Enable Rapid Trigger, save if required.
+rt-q          Select Q only, set down/up distances to distinct values (e.g.
+              0.3 and 0.5 mm if offered). Save. Record the displayed values.
+rt-off        Disable Rapid Trigger, save.
+tracking-on   Enable Keystroke tracking, stop capture promptly.
+tracking-sample   With tracking on, press and release Q, then W, then A slowly
+              and separately; no other typing. Stop within 15 seconds.
+tracking-off  Disable tracking, stop.
+
+Optional if the official Remap screen lets you select the knob:
+knob          Select knob, change just one of its available functions to a
+              different ordinary media function, save, stop. Record the
+              selected action and restore it through the official UI.
+              If not selectable or no control exists, skip this capture.
+
+Optional additional performance captures (to avoid another capture session):
+lw-on         Enable Last Win and configure A/D as a pair, save. Note which
+              key was selected first and any additional settings.
+lw-off        Disable Last Win, remove the temporary pair if needed, save.
+rdt-on        Enable Release Dual Trigger and configure Q/E as a temporary
+              press/release pair, save. Note displayed thresholds and keys.
+rdt-off       Disable RDT and remove temporary pair if needed, save.
+Skip controls the official UI does not offer. Restore normal performance
+settings before closing the official page. No need to repeat RGB, Fn/Fn2,
+or actuation captures.
+
+Export using copy(a75Perf.json()) in the Console, paste into Notepad and save
+as A75-performance-capture.json (All files, UTF-8). Then run a75Perf.restore()
+or reload the webpage. Close the official page before using A75 Control Lab.
+If any unexpected behavior occurs, stop the capture and restore the temporary
+profile through the official driver. Do not flash firmware.

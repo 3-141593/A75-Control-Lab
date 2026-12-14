@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -7,9 +7,9 @@ namespace WpfApp;
 
 public partial class Program
 {
-    public static readonly string APP_DIR = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Path.GetFileNameWithoutExtension(Environment.ProcessPath ?? "DrunkDeer Control"));
+    public static readonly string APP_DIR = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "A75 Control Lab");
 
-    private const string MutexName = "Global\\DrunkDeerControl_SingleInstance";
+    private const string MutexName = "Global\\A75ControlLab_SingleInstance";
 
     /// <summary>
     /// The process-wide single-instance lock, exposed so the install
@@ -25,71 +25,24 @@ public partial class Program
     [STAThread]
     public static void Main(string[] args)
     {
-        // Dev-only layout previews (--keyboard-debug --layout X) run alongside
-        // the app and each other: they never touch a keyboard, so they skip the
-        // single-instance lock entirely.
-        bool layoutPreview = args.Contains("--keyboard-debug") && args.Contains("--layout");
-        using var mutex = new Mutex(initiallyOwned: !layoutPreview, layoutPreview ? MutexName + "_LayoutPreview_" + Environment.ProcessId : MutexName, out bool createdNew);
-        _singleInstanceMutex = mutex;
-        if (layoutPreview) { /* no single-instance handling */ }
-        else if (!createdNew && JustSwappedInByUpdater())
+        SliderScrub.Register();
+        if (args.Any(a => a is not ("--a75-protocol-preview" or "--a75-detect" or "--a75-rgb-test" or "--start-minimized" or "--verbose-log" or "--a75-offline")))
         {
-            // In-place auto-update: the old version renamed itself to
-            // "<exe>.bak", moved us to its path, launched us and is now
-            // shutting down. It runs from the SAME path we do, so the
-            // duplicate-launch logic below would mistake it for a second
-            // copy, ask it to show itself and exit, leaving nothing running
-            // (seen on the 2.5.1 → 2.6.0 update). Wait for it to exit
-            // instead, then carry on as the only instance.
-            Driver.DebugLogger.Log("Program: started by an in-place update; waiting for the previous version to exit");
-            bool acquired;
-            try { acquired = mutex.WaitOne(15000); }
-            catch (AbandonedMutexException) { acquired = true; }
-            if (!acquired)
-            {
-                Driver.DebugLogger.Log("Program: previous version still running after 15 s; falling back to duplicate-launch handling");
-                BringExistingInstanceToFront();
-                if (!_shouldContinueAfterKillingOld) return;
-                try { mutex.WaitOne(5000); } catch (AbandonedMutexException) { /* expected */ }
-            }
-        }
-        else if (!createdNew)
-        {
-            // Another instance is already running — handle update or duplicate launch
-            BringExistingInstanceToFront();
-            if (!_shouldContinueAfterKillingOld)
-                return;
-
-            // Update scenario: old process was killed, re-acquire the mutex and continue
-            try { mutex.WaitOne(5000); } catch (AbandonedMutexException) { /* expected */ }
-        }
-
-        if (args.Contains("--console"))
-        {
-            AllocConsole();
-            try { Console.SetWindowSize(220, 32); }
-            catch (IOException) { /* Redirected console — ignore */ }
-        }
-        if (args.Contains("--start-minimized"))
-        {
-            MainWindow.ShouldStartMinimized = true;
-        }
-
-        // Pre-WPF install-redirect check: silently exits for the common
-        // duplicate-download cases (same version as canonical, or newer →
-        // auto-upgrade) BEFORE PreviousInstallCleaner runs, so a numbered
-        // "DrunkDeer-Control (12).exe" doesn't leave a stray
-        // "%LocalAppData%\DrunkDeer-Control (12)\" data dir on every double-
-        // click. Dialog cases (older copy, first launch) are still handled
-        // in App.OnStartup where WPF + MaterialDesign resources are loaded.
-        if (InstallationManager.HandleEarlyLaunch() == InstallationManager.LaunchDecision.ExitAfterRedirect)
+            System.Windows.MessageBox.Show("Unsupported launch option. Use A75 Control Lab or Run-Offline.cmd.");
             return;
-
-        // Migrate user data + startup registration from prior installs that used a
-        // different exe name. Must run before App() because Settings.FromFile() and
-        // ProfileManager read from APP_DIR during DI container construction.
-        PreviousInstallCleaner.RunOnce();
-
+        }
+        if (args.Contains("--a75-protocol-preview"))
+        {
+            var previewApp = new System.Windows.Application();
+            previewApp.Run(new System.Windows.Window { Title="A75 Control Lab v1.0 RC8 — Offline editor", Width=1120, Height=860, MinWidth=680, MinHeight=530, Content=new A75ProtocolPreview() });
+            return;
+        }
+        using var mutex = new Mutex(true, MutexName, out bool createdNew);
+        if (!createdNew) return;
+        // Hardware mode by default; no startup configuration writes. Explicit offline/detect modes remain.
+        Driver.A75RgbTrial.Enabled = !args.Contains("--a75-offline") && !args.Contains("--a75-detect");
+        Driver.A75Safety.DetectEnabled = args.Contains("--a75-detect");
+        if (args.Contains("--start-minimized")) MainWindow.ShouldStartMinimized = true;
         App app = new();
         app.InitializeComponent();
         app.Run();
@@ -140,7 +93,7 @@ public partial class Program
     /// matching required.
     /// </summary>
     internal static readonly int ShowExistingMessage =
-        unchecked((int)RegisterWindowMessageW("DrunkDeerControl_ShowExisting_v1"));
+        unchecked((int)RegisterWindowMessageW("A75ControlLab_ShowExisting_v1"));
 
     /// <summary>
     /// Process-independent "please dispose HID and exit" signal. Used by the
@@ -161,7 +114,7 @@ public partial class Program
     /// MainWindow.WindowProcHook does that ordering.
     /// </summary>
     internal static readonly int ShutdownExistingMessage =
-        unchecked((int)RegisterWindowMessageW("DrunkDeerControl_ShutdownRequest_v1"));
+        unchecked((int)RegisterWindowMessageW("A75ControlLab_ShutdownRequest_v1"));
 
     private static readonly nint HWND_BROADCAST = 0xFFFF;
 

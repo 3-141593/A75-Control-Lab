@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.IO;
 using System.Text.Json.Serialization;
 using System.Text.Json;
@@ -10,6 +10,7 @@ public enum TopTab
 {
     Keyboard = 0,
     Lighting = 1,
+    Remap = 2,
 }
 
 public record Settings() : INotifyPropertyChanged
@@ -364,6 +365,26 @@ public record Settings() : INotifyPropertyChanged
         set { SetField(ref customRgbBrightnessScale, value, nameof(CustomRgbBrightnessScale)); }
     }
 
+    [JsonIgnore] private bool a75AutoSwitch = true;
+    [JsonIgnore] private bool a75FastSwitch = false;
+    public bool A75AutoSwitch { get => a75AutoSwitch; set => SetField(ref a75AutoSwitch,value,nameof(A75AutoSwitch)); }
+    public bool A75FastSwitch { get => a75FastSwitch; set => SetField(ref a75FastSwitch,value,nameof(A75FastSwitch)); }
+    [JsonIgnore] private bool a75Notify = true;
+    [JsonIgnore] private bool a75Sound = false;
+    [JsonIgnore] private bool a75Warn = true;
+    [JsonIgnore] private string a75SoundFile = "";
+    [JsonIgnore] private int a75NotificationDurationMs = 2500;
+    public bool A75WindowMaximized { get; set; }
+    public bool A75Rc3DurationMigrated { get; set; }
+    public string A75SoundFile { get => a75SoundFile; set => SetField(ref a75SoundFile, value ?? "", nameof(A75SoundFile)); }
+    public int A75NotificationDurationMs { get => a75NotificationDurationMs; set => SetField(ref a75NotificationDurationMs, Math.Clamp(value, 2000, 10000), nameof(A75NotificationDurationMs)); }
+    public bool A75Notify { get => a75Notify; set => SetField(ref a75Notify, value, nameof(A75Notify)); }
+    public bool A75Sound { get => a75Sound; set => SetField(ref a75Sound, value, nameof(A75Sound)); }
+    public bool A75Warn { get => a75Warn; set => SetField(ref a75Warn, value, nameof(A75Warn)); }
+    [JsonIgnore] private bool a75GlobalLighting;
+    [JsonIgnore] private Driver.A75Draft? a75GlobalLightingDraft;
+    public bool A75GlobalLighting { get => a75GlobalLighting; set => SetField(ref a75GlobalLighting,value,nameof(A75GlobalLighting)); }
+    public Driver.A75Draft? A75GlobalLightingDraft { get => a75GlobalLightingDraft; set => SetField(ref a75GlobalLightingDraft,value,nameof(A75GlobalLightingDraft)); }
     protected void SetField<T>(ref T field, T value, string propertyName)
     {
         if (!EqualityComparer<T>.Default.Equals(field, value))

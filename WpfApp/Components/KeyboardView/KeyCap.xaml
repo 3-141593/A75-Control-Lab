@@ -48,6 +48,11 @@
                        VerticalAlignment="Bottom"
                        Margin="0,0,0,3"
                        Visibility="Collapsed"/>
+            <TextBlock x:Name="DepthValue" Text="0.0 mm"
+                       FontFamily="{DynamicResource DdFontMono}" FontSize="8.5"
+                       FontWeight="SemiBold" Foreground="#E9DFFF"
+                       HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                       Margin="0,0,0,6" Visibility="Collapsed" IsHitTestVisible="False"/>
             <Rectangle x:Name="UncertainStripe"
                        HorizontalAlignment="Right"
                        VerticalAlignment="Top"

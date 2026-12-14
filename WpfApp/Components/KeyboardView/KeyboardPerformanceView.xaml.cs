@@ -36,8 +36,7 @@ namespace WpfApp.Components.KeyboardView;
 //   Phase B: single-key click selection + live ActuationDrawer.
 //   Phase C: Sync to Keyboard pushes per-key AP/DS/US to firmware.
 //   Phase D: multi-select via KeyboardCanvasViewModel.
-//     - Click: replace selection
-//     - Ctrl+click: toggle
+//     - Click / Ctrl+click: toggle individual key
 //     - Shift+click: range from anchor (row-major)
 //     - Ctrl+A: select all
 //     - Esc / background-click: clear
@@ -95,6 +94,9 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
     private enum MarqueeMode { Replace, Add, Subtract }
     private bool _isDragging;
     private Point _dragStart;
+    private bool _marqueeMoved;
+    private ModifierKeys _dragModifiers;
+    private string? _dragStartCode;
     private MarqueeMode _dragMode;
     // Per-drag cache of cap rects in CanvasBorder coordinates. TransformToVisual
     // + TransformBounds is a non-trivial visual-tree walk; running it 91 times
@@ -171,22 +173,12 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
     // In-session only — snapshots aren't persisted across app restarts.
     private readonly Dictionary<byte, (double Ap, double Ds, double Us)> _rdtPreState = new();
 
-    // Keystroke-tracking live-depth pipeline. Long-lived HID stream that
-    // sits outside the short-lived `using var stream = keyboard.Open()`
-    // used by DoSyncAsync. We don't share/coordinate with that stream — on
-    // DrunkDeer's vendor HID interface each Open() returns an independent
-    // file handle, and the firmware tolerates concurrent reads/writes
-    // because tracking input reports arrive unsolicited (no transaction
-    // pairing). If a future firmware changes this, the simplest fix is to
-    // teardown the listener in DoSyncAsync's prelude and restart it after.
-    // For now: open once on toggle-on, dispose on toggle-off, hands-off.
-    private HidStream? _trackingStream;
-    private HidStreamListener? _trackingListener;
-    private KeyDepthBroker? _trackingBroker;
-    // Reverse-lookup: slot index → KeyCap. Built lazily the first time we
-    // turn tracking on; invalidated implicitly when caps change (only at
-    // construction time, so "lazily, once" is fine).
-    private KeyCap?[]? _capBySlot;
+    // Guarded original-A75 tracking: only the latest complete depth cycle is
+    // kept in memory, never in a profile or log.
+    private System.Threading.CancellationTokenSource? _a75TrackingCancel;
+    private double[]? _a75LatestDepth;
+    private readonly System.Windows.Threading.DispatcherTimer _a75DepthTimer = new() { Interval=TimeSpan.FromMilliseconds(33) };
+    private Window? _a75TrackingWindow;
 
     // Dev only (--keyboard-debug --layout <model>): render another model's
     // layout without that keyboard. Never set in the normal app.
@@ -197,7 +189,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
     public KeyboardPerformanceView(KeyboardManager? keyboardManager)
     {
         _keyboardManager = keyboardManager;
-        _activeModel = DebugModelOverride ?? KeyboardLayoutResolver.Resolve(keyboardManager?.KeyboardWithSpecs);
+        _activeModel = DebugModelOverride ?? KeyboardLayoutResolver.Resolve(keyboardManager?.KeyboardWithSpecs) ?? KeyboardModels.A75Model;
         _activeLayout = KeyboardLayout.VisualFor(_activeModel) ?? KeyboardLayout.A75Pro;
         _activeLayoutFlat = KeyboardLayout.VisualFlatFor(_activeModel) ?? KeyboardLayout.A75ProFlat;
         if (_activeModel is null && keyboardManager?.KeyboardWithSpecs is { } unknownKb)
@@ -229,12 +221,9 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
         InitializeComponent();
         // Bigger keys when the window has room (fullscreen).
         CanvasBorder.SizeChanged += (_, _) => Dispatcher.BeginInvoke(new Action(FitKeyUnit), System.Windows.Threading.DispatcherPriority.Background);
-        SizeChanged += (_, e) => { ScaleDrawer(e.NewSize); ApplyCompact(e.NewSize.Width); };
-        // Short windows: the page scrolls instead of crushing the keyboard.
-        // MainColumn fills the viewport normally (so the keyboard row can
-        // grow) but never gets shorter than everything else + MinCanvasHeight.
-        MainScroll.SizeChanged += (_, _) => MainColumn.Height = Math.Max(0, MainScroll.ActualHeight - MainColumn.Margin.Top - MainColumn.Margin.Bottom);
-        MainColumn.LayoutUpdated += (_, _) => UpdateMainColumnMinHeight();
+        SizeChanged += (_, e) => ApplyCompact(e.NewSize.Width);
+        // The controls below the board use natural height; the outer scroll
+        // viewer scrolls the content without moving the save footer.
         // Clicking empty page background (outside the keyboard and the side
         // panel) deselects, same as Esc. Buttons/toggles mark their own clicks
         // handled, so they never reach this.
@@ -258,9 +247,13 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
         ModeStrip.ReleaseDualTriggerEnabled = _modeSettings.ReleaseDualTriggerEnabled;
         ModeStrip.LastWinEnabled            = _modeSettings.LastWinEnabled;
         ModeStrip.TurboEnabled              = _modeSettings.TurboEnabled;
-        ModeStrip.KeystrokeTrackingEnabled  = _modeSettings.KeystrokeTrackingEnabled;
+        ModeStrip.KeystrokeTrackingEnabled = false;
+        ModeStrip.SetA75TrackingAvailable(A75RgbTrial.Enabled && UsesA75Board);
 
         BuildRows();
+        Drawer.DisableLegacyRemap();
+        if (UsesA75Board) { Drawer.UseGlobalRapidTrigger(); ModeStrip.UseGlobalRapidTrigger(); }
+        ModeStrip.HideLegacyRemapButton();
         Drawer.ActuationChanged += OnDrawerActuationChanged;
         Drawer.DeadZoneChanged += OnDrawerDeadZoneChanged;
         Drawer.ClearSelection();
@@ -271,7 +264,6 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
         ModeStrip.ResetAllClicked += OnResetAllKeys;
         ModeStrip.ResetAllRemapsClicked += OnResetAllRemaps;
         QuickSelectBar.PillClicked += OnQuickSelectPill;
-        PresetBar.PresetClicked += OnPresetClicked;
         _autoSyncTimer.Tick += OnAutoSyncTick;
         _syncedTransientTimer.Tick += OnSyncedTransientElapsed;
         Drawer.RebindRequested += OnDrawerRebindRequested;
@@ -279,11 +271,6 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
         Drawer.CaptureStarted += (_, _) => RemapCaptureStarted?.Invoke(this, EventArgs.Empty);
         Drawer.CaptureEnded += (_, _) => RemapCaptureEnded?.Invoke(this, EventArgs.Empty);
         LwPairsBar.AddRequested += OnLwAddPairRequested;
-        LwPairsBar.AddDefaultsRequested += (_, _) =>
-        {
-            SeedDefaultLwPairs();
-            ScheduleAutoSync();
-        };
         LwPairsBar.RemoveRequested += OnLwRemovePairRequested;
         RdtPairsBar.AddRequested += OnRdtAddPairRequested;
         RdtPairsBar.RemoveRequested += OnRdtRemovePairRequested;
@@ -293,7 +280,21 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
         RdtDrawer.UsValueChanged += OnRdtDrawerUsChanged;
         RdtDrawer.CloseRequested += (_, _) => HideRdtDrawer();
         // UserControl doesn't have OnClosed; Unloaded handles teardown.
-        Unloaded += (_, _) => StopKeystrokeTracking();
+        _a75DepthTimer.Tick += (_, _) => RenderA75Depth();
+        IsVisibleChanged += (_, _) => { if(!IsVisible) StopKeystrokeTracking(); };
+        Loaded += (_, _) => {
+            var window=Window.GetWindow(this);
+            if(window!=null && _a75TrackingWindow!=window)
+            {
+                if(_a75TrackingWindow!=null)_a75TrackingWindow.Deactivated-=TrackingWindowDeactivated;
+                _a75TrackingWindow=window;window.Deactivated+=TrackingWindowDeactivated;
+            }
+        };
+        Unloaded += (_, _) => {
+            StopKeystrokeTracking();
+            if(_a75TrackingWindow!=null)_a75TrackingWindow.Deactivated-=TrackingWindowDeactivated;
+            _a75TrackingWindow=null;
+        };
         LoadLwPairsFromSettings();
         LoadRdtPairsFromSettings();
         RefreshLwPairsBar();
@@ -390,6 +391,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
 
     private void LoadFromActiveProfile(ProfileItem item)
     {
+        StopKeystrokeTracking();
         _loadingFromProfile = true;
         try
         {
@@ -420,10 +422,8 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
             }
 
             // (2) Mode settings — copy the profile's stored toggles into our
-            // working struct and the ModeStrip (silent — see ModeStrip's
-            // SetToggleSilently). Keystroke tracking is special: enabling it
-            // requires opening the long-lived HID stream, so we apply the
-            // state via Start/Stop rather than just flipping the bit.
+            // working struct and the ModeStrip (silent — see SetToggleSilently).
+            // Tracking is excluded; only a manual foreground toggle can start it.
             var s = item.Profile.Settings;
             _modeSettings.RapidTriggerEnabled       = s.RapidTriggerEnabled;
             _modeSettings.TurboEnabled              = s.TurboEnabled;
@@ -450,14 +450,9 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
             ModeStrip.LastWinEnabled            = _modeSettings.LastWinEnabled;
             ModeStrip.TurboEnabled              = _modeSettings.TurboEnabled;
 
-            // Keystroke tracking — apply only if it's actually changing.
-            if (s.KeystrokeTrackingEnabled != _modeSettings.KeystrokeTrackingEnabled)
-            {
-                _modeSettings.KeystrokeTrackingEnabled = s.KeystrokeTrackingEnabled;
-                ModeStrip.KeystrokeTrackingEnabled = s.KeystrokeTrackingEnabled;
-                if (s.KeystrokeTrackingEnabled) StartKeystrokeTracking();
-                else                            StopKeystrokeTracking();
-            }
+            // Tracking is explicit, foreground-only and never starts on profile load.
+            _modeSettings.KeystrokeTrackingEnabled = false;
+            ModeStrip.KeystrokeTrackingEnabled = false;
 
             // (3) Remap overrides — clear all caps' remap labels, then re-apply
             // from the profile. RemapProfile is null on profiles that have
@@ -472,7 +467,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
                     if (perSlot[slot] == 0) continue;
                     _remaps[slot] = perSlot[slot];
                     var lk = _activeLayoutFlat.FirstOrDefault(k => k.KeyIndex == slot);
-                    if (lk is not null && _caps.TryGetValue(lk.Code, out var cap))
+                    if (!UsesA75Board && lk is not null && _caps.TryGetValue(lk.Code, out var cap))
                         cap.RemappedLabel = RemapDrawer.HidUsageLabel(perSlot[slot]);
                 }
             }
@@ -588,7 +583,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
         s.LastWinEnabled            = _modeSettings.LastWinEnabled;
         s.ReleaseDualTriggerEnabled = _modeSettings.ReleaseDualTriggerEnabled;
         s.RTMatchEnabled            = _modeSettings.RTMatchEnabled;
-        s.KeystrokeTrackingEnabled  = _modeSettings.KeystrokeTrackingEnabled;
+        s.KeystrokeTrackingEnabled = false; // tracking is a session diagnostic, not a profile setting
         s.LastWinReplaceEnabled     = _modeSettings.LastWinReplaceEnabled;
         s.AutoMatchMode             = _modeSettings.AutoMatchMode;
 
@@ -598,7 +593,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
         bool hasRemaps = false;
         for (int i = 0; i < _remaps.Length; i++) if (_remaps[i] != 0) { hasRemaps = true; break; }
         bool hasLwPairs = _lwPairs.Count > 0;
-        if (hasRemaps || hasLwPairs || item.RemapProfile is not null)
+        if (hasRemaps || hasLwPairs || _rdtPairs.Count > 0 || item.RemapProfile is not null)
         {
             item.RemapProfile ??= new RemapProfile();
             item.RemapProfile.PerSlotHidUsage = (byte[])_remaps.Clone();
@@ -957,8 +952,8 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
     {
         bool show = _ultraSettingsAvailable && _vm.SelectedKeys.Count == 0 && RdtDrawer.Visibility != Visibility.Visible;
         UltraSettingsPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        DrawerRow.Height = show ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
-        UltraSettingsRow.Height = show ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+        DrawerRow.Height = GridLength.Auto;
+        UltraSettingsRow.Height = GridLength.Auto;
     }
     private bool _ultraSettingsBusy;
 
@@ -1032,16 +1027,8 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
     private double _keyUnit = UnitWidth;
     private const double MaxKeyUnit = 112.0; // ~fills a 1440p canvas; 4K stops here
 
-    // The side panel is designed at 360 px for the default 1360 px window.
-    // On wider windows it grows with the width (up to MaxDrawerScale) so it
-    // doesn't look tiny next to the enlarged keyboard.
-    private const double DesignViewWidth = 1360.0;
-    private const double MaxDrawerScale = 1.25;
-    private double _drawerScale = 1.0;
-
     private const double CompactWidth = 1100.0;   // view width below which the cards and side panel tighten
     private const double HeaderStackWidth = 1300.0; // below this the header buttons go under the title
-    private const double MinCanvasHeight = 240.0;  // smallest keyboard frame before the page scrolls
     private bool? _compact;
 
     private void ApplyCompact(double width)
@@ -1056,30 +1043,14 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
         if (_compact == compact) return;
         _compact = compact;
         ModeStrip.SetCompact(compact);
-        double panel = compact ? 300 : 360;
-        Drawer.Width = panel;
-        UltraSettingsPanel.Width = panel;
+
     }
 
-    private void UpdateMainColumnMinHeight()
-    {
-        double others = 0;
-        for (int i = 0; i < MainColumn.RowDefinitions.Count; i++)
-            if (i != Grid.GetRow(CanvasBorder)) others += MainColumn.RowDefinitions[i].ActualHeight;
-        double min = Math.Ceiling(others + MinCanvasHeight);
-        if (Math.Abs(MainColumn.MinHeight - min) > 1) MainColumn.MinHeight = min;
-    }
-
-    private void ScaleDrawer(System.Windows.Size size)
-    {
-        double s = Math.Round(Math.Clamp(size.Width / DesignViewWidth, 1.0, MaxDrawerScale), 2);
-        if (Math.Abs(s - _drawerScale) < 0.01) return;
-        _drawerScale = s;
-        DrawerColumn.LayoutTransform = s == 1.0 ? System.Windows.Media.Transform.Identity : new System.Windows.Media.ScaleTransform(s, s);
-    }
+    private bool UsesA75Board => ReferenceEquals(_activeLayout,KeyboardLayout.A75Pro);
 
     private void FitKeyUnit()
     {
+        if(UsesA75Board)return; // same fixed natural geometry as Remap / Lighting
         var natural = RowsHost.DesiredSize;   // measured unconstrained inside the Viewbox
         if (natural.Width <= 0 || natural.Height <= 0 || _caps.Count == 0) return;
         var pad = CanvasBorder.Padding;
@@ -1324,7 +1295,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
                 var a = Gen2KeyTriggerSync.Decode(c.After);
                 var name = keys[c.KeyIndex]?.KeyName is { Length: > 0 } n ? n : $"key {c.KeyIndex}";
                 var parts = new List<string>();
-                if (b.Actuation != a.Actuation) parts.Add($"{b.Actuation / 100.0:F2} → {a.Actuation / 100.0:F2} mm");
+                if (b.Actuation != a.Actuation) parts.Add($"{b.Actuation / 100.0:F1} → {a.Actuation / 100.0:F1} mm");
                 if (b.RtOn != a.RtOn) parts.Add(a.RtOn ? "Rapid Trigger on" : "Rapid Trigger off");
                 else if (b.RtPress != a.RtPress || b.RtRelease != a.RtRelease) parts.Add("Rapid Trigger distances");
                 if (b.TopDeadZone != a.TopDeadZone || b.BottomDeadZone != a.BottomDeadZone) parts.Add("dead zones");
@@ -1460,7 +1431,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
         // wipe pairs too.
         ClearAllPairsForReset();
         SyncDrawerFromSelection();
-        StatusText.Text = "All remaps and pairs cleared. Click Sync to apply.";
+        StatusText.Text = "All remaps and pairs cleared. Use Save & apply below.";
         ScheduleAutoSync();
     }
 
@@ -1511,6 +1482,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
     // "schedule disk save + flag unsynced".
     private void ScheduleAutoSync()
     {
+        if (_loadingFromProfile) return;
         // Fire EditOccurred FIRST so MainWindow.OnKeyboardEdit can flip the
         // active profile to whatever the user has selected in the sidebar.
         // WriteBackToActiveProfile below uses ProfileManager.CurrentIndex, so
@@ -1597,37 +1569,13 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
 
     private void UpdateSyncButtonAppearance()
     {
-        if (SyncButton is null) return;
-        if (HasUnsyncedChangesOnActive)
-        {
-            // Amber + bullet glyph + "Push changes" copy. The 2026-05-27
-            // user feedback was that an "*" suffix alone was too subtle
-            // after years of trained-in expectation that toggles were live;
-            // popping the colour makes the unsynced state impossible to miss.
-            SyncButton.Content = "● Push changes";
-            SyncButton.Background = (System.Windows.Media.Brush)FindResource("DdWarn");
-            SyncButton.FontWeight = FontWeights.SemiBold;
-            SyncButton.ToolTip = "You have unsynced changes. Click to push them to the keyboard.";
-            if (StatusText is not null)
-                StatusText.Text = "Unsynced changes — click Push changes to apply.";
-        }
-        else if (_showingSyncedTransient)
-        {
-            // 2 s success state after a manual push. Green + tick glyph.
-            // Reverts to the neutral idle state when the timer elapses,
-            // or jumps straight to "● Push changes" if the user edits.
-            SyncButton.Content = "✓ Synced";
-            SyncButton.Background = (System.Windows.Media.Brush)FindResource("DdSuccess");
-            SyncButton.FontWeight = FontWeights.SemiBold;
-            SyncButton.ToolTip = "All changes pushed to the keyboard.";
-        }
-        else
-        {
-            SyncButton.Content = "Sync to keyboard";
-            SyncButton.Background = (System.Windows.Media.Brush)FindResource("DdAccent");
-            SyncButton.FontWeight = FontWeights.Medium;
-            SyncButton.ToolTip = "Push the current profile to the keyboard.";
-        }
+        if (SyncButton is null || SaveStatus is null || ApplyActuationTrialButton is null) return;
+        SyncButton.Content = A75RgbTrial.Enabled ? "Save & apply" : "Save changes";
+        SyncButton.ToolTip = "Save the profile and apply to a connected keyboard; offline mode saves locally.";
+        ApplyActuationTrialButton.Visibility = Visibility.Collapsed;
+        SaveStatus.Text = HasUnsyncedChangesOnActive
+            ? "Unsaved Performance changes · no reports sent."
+            : A75RgbTrial.Enabled ? "Save & apply stores the profile and sends Performance settings when connected." : "Offline · No reports sent.";
     }
 
     // ---- Quick-select pills (Phase F) --------------------------------------
@@ -1769,27 +1717,34 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
 
         SyncDrawerFromSelection();
         UpdatePresetCounts();
-        StatusText.Text = $"Applied preset '{e.Preset}' to {touched} key{(touched == 1 ? "" : "s")}. Click Sync to apply.";
+        StatusText.Text = $"Applied preset '{e.Preset}' to {touched} key{(touched == 1 ? "" : "s")}. Use Save & apply below.";
         ScheduleAutoSync();
     }
 
     private void UpdatePresetCounts()
     {
-        int customized = 0;
         int rt = 0;
         foreach (var cap in _caps.Values)
         {
-            if (!NearlyEqual(cap.ActuationPoint, 2.0) || cap.Downstroke > 0 || cap.Upstroke > 0)
-                customized++;
-            if (cap.Downstroke > 0 || cap.Upstroke > 0)
-                rt++;
+            if (UsesA75Board) cap.SetGlobalRtIndicator(_modeSettings.RapidTriggerEnabled);
+            if (cap.RapidTriggerActive) rt++;
         }
-        PresetBar.UpdateCounts(customized, rt);
         ModeStrip.RtKeyCount = rt;
     }
 
     private void OnModeStripToggle(object? sender, ModeToggleEventArgs e)
     {
+        if(e.Mode=="keystroke")
+        {
+            if(e.Value)StartKeystrokeTracking();else StopKeystrokeTracking();
+            return; // never save or auto-sync a tracking toggle
+        }
+        if(e.Mode=="turbo" && e.Value && UsesA75Board)
+        {
+            ModeStrip.TurboEnabled=false;
+            SaveStatus.Text="Turbo Mode is not supported by this app on the original A75 firmware.";
+            return;
+        }
         // RDT toggle-off side-effect: revert every slot in the pair list to
         // its pre-pair AP/DS/US, then clear the snapshot table. Pair list
         // itself is preserved so toggling back ON keeps the user's config.
@@ -1807,11 +1762,6 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
             case "rdt":       _modeSettings.ReleaseDualTriggerEnabled = e.Value; break;
             case "lw":        _modeSettings.LastWinEnabled            = e.Value; break;
             case "turbo":     _modeSettings.TurboEnabled              = e.Value; break;
-            case "keystroke":
-                _modeSettings.KeystrokeTrackingEnabled  = e.Value;
-                if (e.Value) StartKeystrokeTracking();
-                else         StopKeystrokeTracking();
-                break;
         }
 
         // RDT toggle-on with existing pairs: re-apply the gaming defaults
@@ -1887,251 +1837,76 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
             "keystroke" => "Keystroke Tracking",
             _ => e.Mode,
         };
-        // Enabling Last Win no longer seeds A↔D / W↔S on its own (#6: the
-        // silent pair write unbound WSAD on an A75 Ultra). The LW master flag
-        // alone does nothing without a pair table (protocol §8), so the
-        // empty pairs bar offers an explicit "Add A/D + W/S" button instead.
+        // Last Win pairs are explicitly chosen by the user; no default pairs are seeded.
 
         // Show/hide the LW + RDT pair editors whenever toggles change.
         // Mutual exclusion above means only one bar is ever visible at once.
         UpdateLwPairsBarVisibility();
         UpdateRdtPairsBarVisibility();
 
-        // Always auto-sync — including keystroke-tracking changes. On
-        // A75 Pro 0.09 the firmware drops its remap layer when it receives
-        // the tracking-enable packet (and again when it receives the stop),
-        // so a user with remaps would otherwise see their keymap revert
-        // until they manually re-synced. The official driver hides this by
-        // running tracking start/stop at the tail of its full save flow
-        // (see docs/keyboard-protocol.md §11.1); we get the same effect by
-        // following the toggle with a debounced sync that re-pushes the
-        // 42-packet remap stream + RTPAuthority handshake.
-        //
-        // The 1 s debounce also gives the firmware time to settle into
-        // tracking mode before the transient sync stream opens; the
-        // listener's isSyncEcho filter (HidStreamListener.cs) already
-        // discards every packet a parallel sync stream produces, so the
-        // depth bars survive.
+        UpdatePresetCounts();
+        SyncDrawerFromSelection();
+        // Mode edits save locally only. Tracking was handled separately above.
         StatusText.Text = e.Mode == "lw" && e.Value && _lwPairs.Count == 0
-            ? "Last Win ON. Add at least one pair below, then click Sync."
-            : $"{label} {(e.Value ? "ON" : "OFF")}. Click Sync to apply.";
+            ? "Last Win ON. Add one letter-key pair below, then use Save & apply."
+            : $"{label} {(e.Value ? "ON" : "OFF")}. Use Save & apply below.";
         ScheduleAutoSync();
     }
 
-    // ---- Keystroke tracking ----------------------------------------------
-    //
-    // Opens a long-lived HID stream on the connected keyboard and pipes its
-    // unsolicited depth packets (0xB7 / 0xFD-06) into the KeyCaps' LiveDepth
-    // DP via KeyDepthBroker. Gated on a connected keyboard — without one
-    // there's nothing to listen to and we no-op.
-    private void StartKeystrokeTracking()
-    {
-        if (_trackingListener != null) return; // already running
-        if (_keyboardManager?.KeyboardWithSpecs is not { } kb)
-        {
-            DebugLogger.Log("KeyboardPerformanceView: keystroke tracking requested but no keyboard connected — skipping listener");
-            return;
-        }
-        if (kb.Specs.IsReadOnly)
-        {
-            // Detection-only board: tracking start/stop are writes, so stay silent.
-            DebugLogger.Log("KeyboardPerformanceView: keystroke tracking skipped — detection-only board");
-            return;
-        }
+    // ---- Original A75 guarded analog tracking ----------------------------
+    private void TrackingWindowDeactivated(object? sender, EventArgs e) => StopKeystrokeTracking();
 
+    private async void StartKeystrokeTracking()
+    {
+        if(_a75TrackingCancel!=null)
+        {
+            ModeStrip.KeystrokeTrackingEnabled=!_a75TrackingCancel.IsCancellationRequested;
+            if (_a75TrackingCancel.IsCancellationRequested) SaveStatus.Text="Tracking is stopping. Wait for it to finish, then turn tracking on again.";
+            return;
+        }
+        if(!A75RgbTrial.HardwareSessionAvailable || !UsesA75Board || !IsVisible || _modeSettings.TurboEnabled)
+        {
+            ModeStrip.KeystrokeTrackingEnabled=false;
+            SaveStatus.Text="Tracking requires an eligible A75 hardware session, the Performance tab and Turbo off. Close the official web driver. If a previous tracking session failed, exit this app including the tray and restart after checking the keyboard.";
+            return;
+        }
+        var cancel=new System.Threading.CancellationTokenSource();_a75TrackingCancel=cancel;
+        _modeSettings.KeystrokeTrackingEnabled=true;
+        _a75DepthTimer.Start();
+        SaveStatus.Text="Live travel (mm) · readings below 0.2 mm are shown as zero. No keystrokes are saved.";
+        string? error=null;
         try
         {
-            // Build slot->cap lookup once. _activeLayoutFlat orders entries
-            // by KeyIndex implicitly (rows are visual but indices are the
-            // firmware slot numbers). Caps live in _caps keyed by code.
-            if (_capBySlot == null)
-            {
-                _capBySlot = new KeyCap?[126];
-                foreach (var lk in _activeLayoutFlat)
-                {
-                    if (lk.KeyIndex < 0 || lk.KeyIndex >= _capBySlot.Length) continue;
-                    if (_caps.TryGetValue(lk.Code, out var cap))
-                        _capBySlot[lk.KeyIndex] = cap;
-                }
-            }
-
-            _trackingStream = kb.Keyboard.Open();
-            _trackingListener = new HidStreamListener(_trackingStream);
-            _trackingBroker = new KeyDepthBroker(_trackingListener, Dispatcher);
-            _trackingBroker.DepthApplied += OnDepthApplied;
-            // Re-arm the firmware after each 3-chunk cycle. Firmware streams
-            // exactly ONE round per enable-packet — without this the stream
-            // dies after ~50ms. JS bundle's tracking loop does the same
-            // (setTimeout 20ms inside the chunkIdx==2 handler → resend).
-            _trackingListener.TrackingCycleComplete += OnTrackingCycleComplete;
-            _trackingListener.Start();
-            // Register sync-coordination hooks so each PushCurrentProfileAsync
-            // pauses firmware streaming around its writes. Without this, 0xB7
-            // chunks pollute the sync HidStream's read queue and exhaust
-            // TryWritePacket's drain (see Driver/HidDeviceExtensions.cs:37).
-            if (_profileManager is not null)
-            {
-                _profileManager.BeforeSyncAsync = PauseTrackingForSync;
-                _profileManager.AfterSyncAsync = ResumeTrackingAfterSync;
-            }
-            // Kick off the first cycle. Critical: write through the listener's
-            // own stream — firmware streams replies back to the HID handle that
-            // requested them, and DoSyncAsync's transient `using var stream` is
-            // closed by the time replies arrive.
-            SendTrackingEnable(true);
-            DebugLogger.Log("KeyboardPerformanceView: keystroke tracking listener started");
+            await Task.Run(()=>A75RgbTrial.Track(cancel.Token, sample=>System.Threading.Interlocked.Exchange(ref _a75LatestDepth,sample)));
         }
-        catch (Exception ex)
+        catch(Exception ex){error=ex.Message;}
+        finally
         {
-            DebugLogger.Log($"KeyboardPerformanceView: failed to start keystroke listener — {ex.GetType().Name}: {ex.Message}");
-            StopKeystrokeTracking();
+            _a75TrackingCancel=null;cancel.Dispose();
+            ResetA75Depth();
+            if(error!=null)SaveStatus.Text="Tracking stopped: "+error+". Close the official web driver and other keyboard tools. If the session is locked, exit this app including the tray, check the keyboard and restart.";
+            else SaveStatus.Text="Tracking stopped. No keystrokes saved.";
         }
     }
-
     private void StopKeystrokeTracking()
     {
-        var broker = _trackingBroker;
-        var listener = _trackingListener;
-        var stream = _trackingStream;
-
-        // Tell the firmware to stop streaming BEFORE we tear down our reader.
-        // Otherwise the next OnTrackingCycleComplete-driven re-arm could fire
-        // a tracking-start packet at a dead stream and we'd see noisy errors.
-        if (stream != null)
-        {
-            try { stream.WritePacketNoAck(Packets.BuildKeystrokeTrackingPacket(false)); }
-            catch (Exception ex) { DebugLogger.Log($"KeyboardPerformanceView: tracking disable write failed — {ex.Message}"); }
-        }
-
-        // Unregister sync-coordination hooks first — otherwise PushCurrentProfile
-        // could still call into a half-torn-down listener.
-        if (_profileManager is not null)
-        {
-            _profileManager.BeforeSyncAsync = null;
-            _profileManager.AfterSyncAsync = null;
-        }
-
-        _trackingBroker = null;
-        _trackingListener = null;
-        _trackingStream = null;
-
-        if (listener != null) listener.TrackingCycleComplete -= OnTrackingCycleComplete;
-        if (broker != null) broker.DepthApplied -= OnDepthApplied;
-        broker?.Dispose();
-        // Fire-and-forget the async stop; we don't need to await it on the UI
-        // thread and blocking here would freeze the toggle response.
-        if (listener != null)
-        {
-            _ = Task.Run(async () =>
-            {
-                try { await listener.StopAsync().ConfigureAwait(false); }
-                catch (Exception ex) { DebugLogger.Log($"KeyboardPerformanceView: listener stop error — {ex.Message}"); }
-                finally
-                {
-                    try { listener.Dispose(); } catch { }
-                    try { stream?.Dispose(); } catch { }
-                }
-            });
-        }
-        else
-        {
-            try { stream?.Dispose(); } catch { }
-        }
-
-        // Reset every cap's bar so the canvas snaps clean immediately.
-        if (_capBySlot != null)
-        {
-            foreach (var cap in _capBySlot)
-            {
-                if (cap != null) cap.LiveDepth = 0.0;
-            }
-        }
-        DebugLogger.Log("KeyboardPerformanceView: keystroke tracking listener stopped");
+        _a75TrackingCancel?.Cancel();
+        ResetA75Depth();
     }
-
-    // Re-arms the firmware after a complete 3-chunk tracking cycle. The
-    // 20ms delay mirrors the official JS bundle's setTimeout — without it
-    // the firmware can drop the packet (we're racing the final chunk's
-    // input report). Fire-and-forget; if the stream's gone (window closed,
-    // disconnect mid-cycle), we silently no-op.
-    private void OnTrackingCycleComplete(object? sender, EventArgs e)
+    private void ResetA75Depth()
     {
-        _ = Task.Delay(20).ContinueWith(_ =>
-        {
-            if (_trackingListener == null) return; // tracking turned off mid-flight
-            SendTrackingEnable(true);
-        }, TaskScheduler.Default);
+        _a75DepthTimer.Stop();
+        System.Threading.Interlocked.Exchange(ref _a75LatestDepth,null);
+        _modeSettings.KeystrokeTrackingEnabled=false;
+        ModeStrip.KeystrokeTrackingEnabled=false;
+        foreach(var cap in _caps.Values){cap.ShowLiveDepth=false;cap.LiveDepth=0;}
     }
-
-    // Called by ProfileManager.PushCurrentProfileAsync via BeforeSyncAsync.
-    // Stops the firmware emitting 0xB7 depth chunks for the duration of the
-    // sync write batch — Windows delivers every input report to every open
-    // HID handle, so without this our sync HidStream's read queue fills with
-    // depth chunks and TryWritePacket's 16-attempt drain gets overrun.
-    private async Task PauseTrackingForSync()
+    private void RenderA75Depth()
     {
-        var listener = _trackingListener;
-        var stream = _trackingStream;
-        if (listener is null || stream is null) return;
-        try
-        {
-            listener.Pause();
-            stream.WritePacketNoAck(Packets.BuildKeystrokeTrackingPacket(false));
-            // Let any chunk already mid-flight settle so the sync stream's
-            // first read drains it cleanly rather than racing the open.
-            await Task.Delay(30).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            DebugLogger.Log($"KeyboardPerformanceView: PauseTrackingForSync — {ex.GetType().Name}: {ex.Message}");
-        }
-    }
-
-    private Task ResumeTrackingAfterSync()
-    {
-        var listener = _trackingListener;
-        var stream = _trackingStream;
-        if (listener is null || stream is null) return Task.CompletedTask;
-        try
-        {
-            stream.WritePacketNoAck(Packets.BuildKeystrokeTrackingPacket(true));
-            listener.Resume();
-        }
-        catch (Exception ex)
-        {
-            DebugLogger.Log($"KeyboardPerformanceView: ResumeTrackingAfterSync — {ex.GetType().Name}: {ex.Message}");
-        }
-        return Task.CompletedTask;
-    }
-
-    // Writes the keystroke-tracking on/off packet through the listener's
-    // long-lived HID stream. Doing this through DoSyncAsync's short-lived
-    // stream is what broke us before: firmware streams replies back to the
-    // HID handle that requested, and that handle was already closed by the
-    // time depth packets arrived.
-    private void SendTrackingEnable(bool on)
-    {
-        var stream = _trackingStream;
-        if (stream == null) return;
-        try
-        {
-            var packet = Packets.BuildKeystrokeTrackingPacket(on);
-            stream.WritePacketNoAck(packet);
-        }
-        catch (Exception ex)
-        {
-            DebugLogger.Log($"KeyboardPerformanceView: tracking enable write failed — {ex.GetType().Name}: {ex.Message}");
-        }
-    }
-
-    private void OnDepthApplied(object? sender, KeyDepthEventArgs e)
-    {
-        // Already on the UI thread (broker marshals via Dispatcher.BeginInvoke).
-        var arr = _capBySlot;
-        if (arr == null) return;
-        if (e.SlotIndex < 0 || e.SlotIndex >= arr.Length) return;
-        var cap = arr[e.SlotIndex];
-        if (cap != null) cap.LiveDepth = e.DepthMm;
+        var sample=System.Threading.Interlocked.Exchange(ref _a75LatestDepth,null);
+        if(sample==null || _a75TrackingCancel==null || _a75TrackingCancel.IsCancellationRequested)return;
+        foreach(var k in A75VisualLayout.Keys)
+            if(_caps.TryGetValue(k.Code,out var cap)){cap.LiveDepth=WpfApp.Profile.A75EditorState.DisplayDepth(sample[k.RemapSlot]);cap.ShowLiveDepth=true;}
     }
 
     private void OnResetAllKeys(object? sender, EventArgs e)
@@ -2151,13 +1926,31 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
         ClearAllPairsForReset();
         SyncDrawerFromSelection();
         UpdatePresetCounts();
-        StatusText.Text = "All keys and pairs reset to default. Click Sync to apply.";
+        StatusText.Text = "All keys and pairs reset to default. Use Save & apply below.";
         ScheduleAutoSync();
     }
 
     private void BuildRows()
     {
         if (UncertainLegend is not null) UncertainLegend.Visibility = Visibility.Collapsed;
+        if(UsesA75Board)
+        {
+            var canvas=A75BoardChrome.CreateCanvas();
+            foreach(var k in A75VisualLayout.Keys)
+            {
+                // Keep the original performance slot and Code; the LED slot is only for lighting.
+                var lk=_activeLayoutFlat.First(x=>x.Code==k.Code);
+                var cap=new KeyCap { A75Chrome=true, Code=lk.Code, Label=k.Label,
+                    SubLabel=k.Code=="grave"?null:lk.Sub, UnitWidth=A75VisualLayout.RowHeight-A75VisualLayout.KeyGapY,
+                    WidthMultiplier=lk.Width, KeyType=lk.Type, Uncertain=lk.Uncertain };
+                A75BoardChrome.Position(cap,k);
+                if(Demo.TryGetValue(lk.Code,out var demo))
+                {cap.ActuationPoint=demo.Ap;cap.Downstroke=demo.Ds;cap.Upstroke=demo.Us;}
+                cap.RefreshVisuals();cap.CapClick+=OnCapClick;_caps.Add(lk.Code,cap);canvas.Children.Add(cap);
+                if(lk.Uncertain&&UncertainLegend is not null)UncertainLegend.Visibility=Visibility.Visible;
+            }
+            A75BoardChrome.AddKnob(canvas);RowsHost.Children.Add(canvas);return;
+        }
         for (int rowIndex = 0; rowIndex < _activeLayout.Count; rowIndex++)
         {
             var row = _activeLayout[rowIndex];
@@ -2238,45 +2031,12 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
             HideRdtDrawer(); UpdateUltraPanelVisibility();
         }
 
-        if (e.Shift)      _vm.SelectRange(e.Code);
-        else if (e.Ctrl)  _vm.ToggleSelection(e.Code);
-        else              _vm.Select(e.Code);
+        if (e.Shift) _vm.SelectRange(e.Code, _activeLayoutFlat);
+        else if (e.Alt) _vm.SelectedKeys.Remove(e.Code);
+        else _vm.ToggleSelection(e.Code);
     }
 
     // ---- Last Win pair management -----------------------------------------
-
-    // Seeds the canonical four-pair default that the old KeyboardDebugWindow
-    // implementation used to auto-bundle on LW enable. Slot indices vary by
-    // model (arrows live on different rows for A75/G65/Ultra), so resolve
-    // them via the active layout flat at runtime rather than hard-coding.
-    // Silently drops any pair whose key isn't present on the connected
-    // model (e.g. a TKL without arrows).
-    private void SeedDefaultLwPairs()
-    {
-        var defaults = new[]
-        {
-            ("a", "d"),
-            ("w", "s"),
-        };
-        foreach (var (codeA, codeB) in defaults)
-        {
-            var lkA = _activeLayoutFlat.FirstOrDefault(k => k.Code == codeA);
-            var lkB = _activeLayoutFlat.FirstOrDefault(k => k.Code == codeB);
-            if (lkA is null || lkB is null) continue;
-            if (lkA.KeyIndex < 0 || lkA.KeyIndex >= 126) continue;
-            if (lkB.KeyIndex < 0 || lkB.KeyIndex >= 126) continue;
-            byte a = (byte)Math.Min(lkA.KeyIndex, lkB.KeyIndex);
-            byte b = (byte)Math.Max(lkA.KeyIndex, lkB.KeyIndex);
-            if (a == b) continue;
-            if (_lwPairs.Any(p => p.A == a && p.B == b)) continue;
-            _lwPairs.Add((a, b));
-        }
-        if (_lwPairs.Count == 0) return;
-        PersistLwPairs();
-        RefreshLwPairsBar();
-        WriteBackToActiveProfile();
-        DebugLogger.Log($"KeyboardPerformanceView.SeedDefaultLwPairs: seeded {_lwPairs.Count} default pairs on LW enable");
-    }
 
     private void LoadLwPairsFromSettings()
     {
@@ -2342,6 +2102,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
 
     private void OnLwAddPairRequested(object? sender, EventArgs e)
     {
+        if(UsesA75Board && _lwPairs.Count>0) { SaveStatus.Text="This firmware currently supports one validated Last Win pair per profile in A75 Control Lab."; return; }
         _lwPickState = LwPickState.AwaitFirst;
         _lwFirstPick = null;
         LwPairsBar.SetPickStatus("Click the first key…");
@@ -2466,6 +2227,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
 
     private void OnRdtAddPairRequested(object? sender, EventArgs e)
     {
+        if(UsesA75Board && _rdtPairs.Count>0) { SaveStatus.Text="This firmware currently supports one validated RDT pair per profile in A75 Control Lab."; return; }
         _rdtPickState = RdtPickState.AwaitFirst;
         _rdtFirstPick = null;
         RdtPairsBar.SetPickStatus("Click the press key (HID code on press)…");
@@ -2517,6 +2279,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
     // RDT goes ON with non-empty _rdtPairs.
     private void ReapplyRdtPairKeyDefaults()
     {
+        if(UsesA75Board)return; // Original-A75 capture changes only the press key, not release defaults.
         foreach (var (press, release) in _rdtPairs)
         {
             var pressLk = _activeLayoutFlat.FirstOrDefault(k => k.KeyIndex == press);
@@ -2530,11 +2293,11 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
             if (releaseCap is not null && !_rdtPreState.ContainsKey(release))
                 _rdtPreState[release] = (releaseCap.ActuationPoint, releaseCap.Downstroke, releaseCap.Upstroke);
 
-            if (pressCap is not null && pressCap.ActuationPoint > 1.0)
+            if (!UsesA75Board && pressCap is not null && pressCap.ActuationPoint > 1.0)
                 pressCap.ActuationPoint = 0.5;
-            if (releaseCap is not null && releaseCap.ActuationPoint > 1.0)
+            if (!UsesA75Board && releaseCap is not null && releaseCap.ActuationPoint > 1.0)
                 releaseCap.ActuationPoint = 0.5;
-            if (releaseCap is not null && releaseCap.Upstroke < 1.5)
+            if (!UsesA75Board && releaseCap is not null && releaseCap.Upstroke < 1.5)
                 releaseCap.Upstroke = 1.5;
         }
     }
@@ -2647,7 +2410,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
             // needs a non-zero US on the release slot to recognise it as
             // an RDT release target — without it the pair is silently
             // ignored.
-            if (releaseCap is not null && releaseCap.Upstroke < 1.5)
+            if (!UsesA75Board && releaseCap is not null && releaseCap.Upstroke < 1.5)
             {
                 releaseCap.Upstroke = 1.5;
             }
@@ -2661,11 +2424,11 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
             // gaming." Covers the known factory defaults: 2.0mm on newer
             // firmware (≥ 0.017), 3.3mm on older firmware (0.09). A user
             // who explicitly set AP to e.g. 0.8mm before pairing keeps it.
-            if (pressCap is not null && pressCap.ActuationPoint > 1.0)
+            if (!UsesA75Board && pressCap is not null && pressCap.ActuationPoint > 1.0)
             {
                 pressCap.ActuationPoint = 0.5;
             }
-            if (releaseCap is not null && releaseCap.ActuationPoint > 1.0)
+            if (!UsesA75Board && releaseCap is not null && releaseCap.ActuationPoint > 1.0)
             {
                 releaseCap.ActuationPoint = 0.5;
             }
@@ -2709,11 +2472,11 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
         // diverged from earlier per-key edits, the user's first drag will
         // realign them.
         double sharedAp = pressCap.ActuationPoint > 0 ? pressCap.ActuationPoint : 2.0;
-        double pressDs = pressCap.Downstroke;
-        double releaseUs = releaseCap.Upstroke;
+        double pressDs = EffectiveDownstroke(pressCap);
+        double releaseUs = UsesA75Board ? EffectiveUpstroke(pressCap) : releaseCap.Upstroke;
 
         RdtDrawer.SetPair(pressSlot, pressLk.Label, releaseSlot, releaseLk.Label,
-            sharedAp, pressDs, releaseUs);
+            sharedAp, pressDs, releaseUs, UsesA75Board);
         // Hide the per-key actuation drawer while editing a pair — they
         // occupy the same slot in the layout and would visually overlap.
         Drawer.Visibility = Visibility.Collapsed;
@@ -2729,7 +2492,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
     private void OnRdtDrawerApChanged(object? sender, double newAp)
     {
         ApplyRdtSliderEdit(RdtDrawer.PressSlot,   c => c.ActuationPoint = newAp);
-        ApplyRdtSliderEdit(RdtDrawer.ReleaseSlot, c => c.ActuationPoint = newAp);
+        if(!UsesA75Board)ApplyRdtSliderEdit(RdtDrawer.ReleaseSlot, c => c.ActuationPoint = newAp);
     }
 
     private void OnRdtDrawerDsChanged(object? sender, double newDs)
@@ -2739,7 +2502,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
 
     private void OnRdtDrawerUsChanged(object? sender, double newUs)
     {
-        ApplyRdtSliderEdit(RdtDrawer.ReleaseSlot, c => c.Upstroke = newUs);
+        ApplyRdtSliderEdit(UsesA75Board ? RdtDrawer.PressSlot : RdtDrawer.ReleaseSlot, c => c.Upstroke = newUs);
     }
 
     // Apply a mutation to the Cap for `slot`, then schedule the same
@@ -2782,9 +2545,13 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
         UpdateStatusText();
     }
 
+    private double EffectiveDownstroke(KeyCap cap) => UsesA75Board ? Math.Min(cap.Downstroke == 0 ? (double)A75PerformanceTrial.DefaultDownstroke((decimal)cap.ActuationPoint) : cap.Downstroke, Math.Max(.01, 2.0-cap.ActuationPoint)) : cap.Downstroke;
+    private double EffectiveUpstroke(KeyCap cap) => UsesA75Board && cap.Upstroke == 0 ? (double)A75PerformanceTrial.DefaultUpstroke : cap.Upstroke;
+
     private void SyncDrawerFromSelection()
     {
         UpdateUltraPanelVisibility();
+        if (UsesA75Board) Drawer.SetGlobalRtEnabled(_modeSettings.RapidTriggerEnabled);
         if (_vm.SelectedKeys.Count == 0)
         {
             Drawer.ClearSelection();
@@ -2813,8 +2580,8 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
             else
             {
                 if (apUniform && !NearlyEqual(cap.ActuationPoint, first.ActuationPoint)) apUniform = false;
-                if (dsUniform && !NearlyEqual(cap.Downstroke,     first.Downstroke))     dsUniform = false;
-                if (usUniform && !NearlyEqual(cap.Upstroke,       first.Upstroke))       usUniform = false;
+                if (dsUniform && !NearlyEqual(EffectiveDownstroke(cap), EffectiveDownstroke(first)))     dsUniform = false;
+                if (usUniform && !NearlyEqual(EffectiveUpstroke(cap), EffectiveUpstroke(first)))       usUniform = false;
             }
             if (!NearlyEqual(cap.ActuationPoint, 2.0) || cap.Downstroke > 0 || cap.Upstroke > 0) customized++;
             if (cap.Downstroke > 0 || cap.Upstroke > 0) rtCount++;
@@ -2824,8 +2591,8 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
         if (first is null) return;
 
         double? ap = apUniform ? first.ActuationPoint : null;
-        double? ds = dsUniform ? first.Downstroke     : null;
-        double? us = usUniform ? first.Upstroke       : null;
+        double? ds = dsUniform ? EffectiveDownstroke(first) : null;
+        double? us = usUniform ? EffectiveUpstroke(first) : null;
 
         string title;
         string subtitle;
@@ -2842,7 +2609,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
             // summarize counts by category so the chip stays scannable.
             subtitle = count <= 12 && smallSubtitleCodes is not null
                 ? string.Join(" · ", smallSubtitleCodes)
-                : $"{customized} customized · {rtCount} with RT";
+                : UsesA75Board ? $"{customized} customized · Global RT {(_modeSettings.RapidTriggerEnabled ? "on" : "off")}" : $"{customized} customized · {rtCount} with RT";
         }
 
         Drawer.SetState(title, subtitle, ap, ds, us);
@@ -2935,6 +2702,14 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
 
     private void OnDrawerActuationChanged(object? sender, ActuationChangedEventArgs e)
     {
+        if (_loadingFromProfile || _suppressDrawerSync) return;
+        if (UsesA75Board && !_modeSettings.RapidTriggerEnabled && (e.Field is "ds" or "us")) return;
+        KeySetting? savedKey=null;
+        if (UsesA75Board && _vm.SelectedKeys.Count==1 && _profileManager is { } manager && manager.CurrentIndex>=0 && manager.CurrentIndex<manager.Profiles.Count)
+        {
+            var layout=_activeLayoutFlat.FirstOrDefault(k=>k.Code==_vm.SelectedKeys.First());
+            if(layout is not null) savedKey=manager.SavedPerformanceKey(manager.Profiles[manager.CurrentIndex],layout.KeyIndex);
+        }
         // Apply uniformly to every selected cap. Suppress the sync-back so
         // the drawer doesn't reset to "Mixed" mid-drag (every cap now has the
         // same uniform value, but the sync would re-read pre-drag state until
@@ -2945,9 +2720,21 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
             foreach (var code in _vm.SelectedKeys)
             {
                 if (!_caps.TryGetValue(code, out var cap)) continue;
-                cap.ActuationPoint = e.Ap;
-                cap.Downstroke     = e.Ds;
-                cap.Upstroke       = e.Us;
+                double Restore(string field,double value) => savedKey is not null && e.Field==field
+                    ? (double)A75EditorState.RestoreDisplayedValue(savedKey,field,(decimal)cap.ActuationPoint,(decimal)value) : value;
+                if (e.Field is "ap" or "all") cap.ActuationPoint = Restore("ap",e.Ap);
+                if (e.Field is "ds" or "all") cap.Downstroke = Restore("ds",e.Ds);
+                if (e.Field is "us" or "all") cap.Upstroke = Restore("us",e.Us);
+            }
+            if(UsesA75Board && e.Field=="ap" && _modeSettings.RapidTriggerEnabled)
+            {
+                var caps=_vm.SelectedKeys.Where(_caps.ContainsKey).Select(code=>_caps[code]).ToArray();
+                if(caps.Length>0)
+                {
+                    var ds=EffectiveDownstroke(caps[0]);var us=EffectiveUpstroke(caps[0]);
+                    Drawer.RefreshGlobalSensitivities(caps.All(c=>NearlyEqual(EffectiveDownstroke(c),ds))?ds:null,
+                        caps.All(c=>NearlyEqual(EffectiveUpstroke(c),us))?us:null);
+                }
             }
         }
         finally
@@ -2965,7 +2752,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
             : "default layout · ";
         if (_vm.SelectedKeys.Count == 0)
         {
-            StatusText.Text = modelHint + "Click a key to edit. Ctrl+click to add. Shift+click for range. Ctrl+A selects all. Esc clears.";
+            StatusText.Text = modelHint + "Click keys to select or deselect. Drag to select an area; Ctrl/Shift+drag adds, Alt+drag subtracts. Shift+click adds a range. Esc clears.";
             return;
         }
         if (_vm.SelectedKeys.Count == 1)
@@ -2982,25 +2769,17 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
 
     // ---- Keyboard / canvas event hooks -------------------------------------
 
-    // MouseDown on the canvas background (KeyCaps absorb their own clicks via
-    // e.Handled, so we only fire here for empty space). Starts a drag-marquee.
-    // No-modifier drag replaces selection (clears first). Ctrl-drag adds to it.
-    // Alt-drag subtracts. Shift-drag is "replace without clearing" — useful for
-    // power users who want to set a fresh selection without losing modifiers.
+    // Preview events intercept keycap clicks before the cap consumes them.
+    // Clicks retain normal selection/pair-picking; moving past the threshold
+    // creates a marquee even when the gesture began on a key.
     private void Canvas_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        var mods = KeyboardKey.Modifiers;
-        _dragMode = (mods & ModifierKeys.Control) != 0
-            ? MarqueeMode.Add
-            : (mods & ModifierKeys.Alt) != 0
-                ? MarqueeMode.Subtract
-                : MarqueeMode.Replace;
-
+        if (_isDragging) return;
+        _dragModifiers = KeyboardKey.Modifiers;
+        _dragMode = (_dragModifiers & ModifierKeys.Alt) != 0 ? MarqueeMode.Subtract
+            : (_dragModifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0 ? MarqueeMode.Add
+            : MarqueeMode.Replace;
         _dragStart = e.GetPosition(CanvasBorder);
-        _isDragging = true;
-
-        // Snapshot cap positions once at drag start — reused by every Move /
-        // Up tick instead of re-walking the visual tree per cap per frame.
         var rects = new List<(KeyCap, string, Rect)>(_caps.Count);
         foreach (var (code, cap) in _caps)
         {
@@ -3010,45 +2789,62 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
             rects.Add((cap, code, r));
         }
         _dragRects = rects.ToArray();
-
-        // Plain replace-mode drag clears the existing selection up front so
-        // the marquee result is the entire selection at commit time. Shift+
-        // drag preserves the existing selection (intersects with marquee).
-        if (_dragMode == MarqueeMode.Replace && (mods & ModifierKeys.Shift) == 0)
-            _vm.ClearSelection();
-
-        Mouse.Capture(CanvasBorder, CaptureMode.SubTree);
-        UpdateMarqueeRect();
-        MarqueeRect.Visibility = Visibility.Visible;
+        _dragStartCode = _dragRects.FirstOrDefault(x => x.Rect.Contains(_dragStart)).Code;
+        _marqueeMoved = false;
+        if (!CanvasBorder.CaptureMouse()) { _dragRects = null; return; }
+        _isDragging = true;
         e.Handled = true;
     }
 
     private void Canvas_MouseMove(object sender, MouseEventArgs e)
     {
         if (!_isDragging) return;
+        if (e.LeftButton != System.Windows.Input.MouseButtonState.Pressed) { CancelMarquee(); return; }
+        UpdateMarqueeGesture(e.GetPosition(CanvasBorder));
+        e.Handled = true;
+    }
+
+    private void UpdateMarqueeGesture(Point current)
+    {
+        // Pair pick modes use a single click, not a selection rectangle.
+        if (_lwPickState != LwPickState.None || _rdtPickState != RdtPickState.None) return;
+        if (!_marqueeMoved && (Math.Abs(current.X - _dragStart.X) >= SystemParameters.MinimumHorizontalDragDistance ||
+            Math.Abs(current.Y - _dragStart.Y) >= SystemParameters.MinimumVerticalDragDistance)) _marqueeMoved = true;
+        if (!_marqueeMoved) return;
         UpdateMarqueeRect();
+        MarqueeRect.Visibility = Visibility.Visible;
         UpdateMarqueePreviewState();
     }
 
     private void Canvas_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
         if (!_isDragging) return;
-        CommitMarquee();
+        UpdateMarqueeGesture(e.GetPosition(CanvasBorder));
+        var code = _dragStartCode;
+        var mods = _dragModifiers;
+        bool wasDrag = _marqueeMoved;
+        if (wasDrag) CommitMarquee();
         EndDrag();
+        if (!wasDrag)
+        {
+            if (code != null && _caps.TryGetValue(code, out var cap))
+                OnCapClick(cap, new KeyCapClickEventArgs(code, (mods & ModifierKeys.Control) != 0,
+                    (mods & ModifierKeys.Shift) != 0, (mods & ModifierKeys.Alt) != 0));
+            else if (mods == ModifierKeys.None) _vm.ClearSelection();
+        }
         e.Handled = true;
+    }
+
+    private void CancelMarquee()
+    {
+        if (!_isDragging) return;
+        foreach (var cap in _caps.Values) cap.IsMarqueePreview = false;
+        EndDrag();
     }
 
     private void Canvas_LostMouseCapture(object sender, MouseEventArgs e)
     {
-        // Triggered on Esc-abort (we Mouse.Capture(null)) or focus loss.
-        // Clear preview state without committing.
-        if (!_isDragging) return;
-        foreach (var cap in _caps.Values) cap.IsMarqueePreview = false;
-        _isDragging = false;
-        _dragRects = null;
-        MarqueeRect.Visibility = Visibility.Collapsed;
-        MarqueeRect.Width = 0;
-        MarqueeRect.Height = 0;
+        if (Mouse.Captured != CanvasBorder) CancelMarquee();
     }
 
     private void UpdateMarqueeRect()
@@ -3113,6 +2909,8 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
     private void EndDrag()
     {
         _isDragging = false;
+        _marqueeMoved = false;
+        _dragStartCode = null;
         _dragRects = null;
         MarqueeRect.Visibility = Visibility.Collapsed;
         MarqueeRect.Width = 0;
@@ -3179,10 +2977,61 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
 
     // ---- Firmware sync (Phase C — unchanged) -------------------------------
 
-    private async void SyncButton_Click(object sender, RoutedEventArgs e)
+    private void SyncButton_Click(object sender, RoutedEventArgs e)
     {
         _autoSyncTimer.Stop();
-        await DoSyncAsync(manual: true).ConfigureAwait(true);
+        if (_profileManager is not { } pm || pm.CurrentIndex < 0 || pm.CurrentIndex >= pm.Profiles.Count)
+        {
+            SaveStatus.Text = "No active local profile to save.";
+            return;
+        }
+        try
+        {
+            if (A75RgbTrial.Enabled && A75Safety.ObservePresence()!=A75Safety.Presence.Missing)
+            { ApplyActuationTrial_Click(sender,e); return; }
+            WriteBackToActiveProfile();
+            pm.SavePerformanceLocal(pm.Profiles[pm.CurrentIndex]);
+            SaveStatus.Text = "Saved to local profile. No keyboard transmission.";
+            (Window.GetWindow(this) as MainWindow)?.ShowEditorBanner(SaveStatus.Text);
+        }
+        catch (Exception ex)
+        {
+            SaveStatus.Text = "Local save failed: " + ex.Message;
+            (Window.GetWindow(this) as MainWindow)?.ShowEditorBanner(SaveStatus.Text,true);
+            DebugLogger.Log("Performance local save failed: " + ex.Message);
+        }
+    }
+
+    private void ApplyActuationTrial_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if(!A75RgbTrial.PerformanceWritesEnabled)throw new InvalidOperationException(A75RgbTrial.PerformanceLockedMessage);
+            if(!A75RgbTrial.HardwareSessionAvailable)throw new InvalidOperationException("Hardware access is unavailable. Close other drivers; restart after checking the keyboard if a previous operation failed.");
+            if(_profileManager is not { } pm || pm.CurrentIndex<0 || pm.CurrentIndex>=pm.Profiles.Count)throw new InvalidOperationException("No active profile.");
+            if(!UsesA75Board)throw new InvalidOperationException("Only the original A75 layout is eligible.");
+            WriteBackToActiveProfile();
+            var item=pm.Profiles[pm.CurrentIndex];
+            var profile=WpfApp.Profile.A75EditorState.ForTransmission(item).Profile;
+            if(_a75TrackingCancel!=null)throw new InvalidOperationException("Stop tracking and wait for it to finish first.");
+            if(profile.Settings.LastWinEnabled || profile.Settings.ReleaseDualTriggerEnabled || A75RgbTrial.AdvancedActive)
+            {
+                // Same complete, guarded sequence as the existing saved-profile
+                // path. Use saved Remap data and leave lighting untouched.
+                int sent=A75RgbTrial.ApplyFullProfile(WpfApp.Profile.A75EditorState.ForTransmission(item),includeLighting:false);
+                SaveStatus.Text=$"Performance and saved remap settings sent ({sent} reports). Lighting unchanged.";
+            }
+            else
+            {
+                A75RgbTrial.ApplyPerformance(profile);
+                SaveStatus.Text="Performance settings sent.";
+            }
+            var message=SaveStatus.Text;
+            pm.SavePerformanceLocal(item);
+            SaveStatus.Text=message;
+            (Window.GetWindow(this) as MainWindow)?.ShowEditorBanner(profile.Settings.LastWinEnabled?"Last Win · Performance saved and sent":profile.Settings.ReleaseDualTriggerEnabled?"RDT · Performance saved and sent":profile.Settings.RapidTriggerEnabled?"Rapid Trigger on · Performance saved and sent":"Rapid Trigger off · Performance saved and sent");
+        }
+        catch(Exception ex){SaveStatus.Text=ex.Message;DebugLogger.Log("Performance apply failed: "+ex.Message); (Window.GetWindow(this) as MainWindow)?.ShowEditorBanner(ex.Message,true);}
     }
 
     private void DownloadsButton_Click(object sender, RoutedEventArgs e)

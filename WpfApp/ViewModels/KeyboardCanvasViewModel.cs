@@ -71,32 +71,34 @@ public sealed class KeyboardCanvasViewModel : INotifyPropertyChanged
         SelectedKeys.Add(code);
     }
 
-    // Ctrl+click toggle: remove if present, add if absent. Anchor stays put
-    // because the user might shift+click next from their last single-pick.
+    // Plain/Ctrl click toggles membership, matching the Lighting editor.
+    // The last clicked key anchors the next Shift-click.
     public void ToggleSelection(string code)
     {
         SelectedKeys.Toggle(code);
+        SelectionAnchor = code;
     }
 
     // Shift+click: select the inclusive range from anchor to toCode in
-    // row-major iteration order. If there's no anchor yet we degrade to a
-    // single-key Select — matches the JSX reference's behavior.
-    public void SelectRange(string toCode)
+    // row-major iteration order, adding to the existing selection.
+    public void SelectRange(string toCode, IReadOnlyList<LayoutKey>? layout = null)
     {
         if (selectionAnchor is null)
         {
-            Select(toCode);
+            AddToSelection(toCode);
+            SelectionAnchor = toCode;
             return;
         }
 
-        var flat = KeyboardLayout.A75ProFlat;
+        var flat = layout ?? KeyboardLayout.A75ProFlat;
         var anchorIdx = IndexOfCode(flat, selectionAnchor);
         var endIdx = IndexOfCode(flat, toCode);
         if (anchorIdx < 0 || endIdx < 0)
         {
             // One of the codes isn't in the layout (e.g., stale anchor after
             // layout swap). Treat as a single-key click to keep state sane.
-            Select(toCode);
+            AddToSelection(toCode);
+            SelectionAnchor = toCode;
             return;
         }
 
@@ -106,7 +108,7 @@ public sealed class KeyboardCanvasViewModel : INotifyPropertyChanged
         {
             range.Add(flat[i].Code);
         }
-        SelectedKeys.ReplaceAll(range);
+        SelectedKeys.UnionWith(range);
         // Anchor stays at the original anchor — that's the convention so the
         // user can keep extending the range with further shift-clicks.
     }

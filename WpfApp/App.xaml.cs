@@ -1,4 +1,4 @@
-﻿using Driver;
+using Driver;
 using Microsoft.Extensions.DependencyInjection;
 using System;
 using System.Threading.Tasks;
@@ -52,52 +52,7 @@ namespace WpfApp
             // demo modes, the --keyboard-debug host below).
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
-            // Decide whether this exe is the canonical install before
-            // showing any UI. May redirect to a different exe and shut
-            // us down — in which case we never reach MainWindow.
-            if (InstallationManager.HandleLaunch() == InstallationManager.LaunchDecision.ExitAfterRedirect)
-            {
-                Shutdown();
-                return;
-            }
-
             var cliArgs = Environment.GetCommandLineArgs();
-
-            // --experimental-precision <legacy|oldhighprec>
-            // forces every connected keyboard's wire-format dispatch to the
-            // given dialect, regardless of what the firmware reports. Used
-            // to probe whether a firmware actually accepts a different
-            // wire format than it advertises.
-            //
-            // `newhighprec` was accepted in pre-2.4 builds but is rejected
-            // here — the 0xFD 2-byte format used by A75 Ultra/Master is
-            // unverified on hardware. See branch parked/newhighprec-untested
-            // for the implementation that ships once an Ultra owner can
-            // confirm it works.
-            int expIdx = Array.IndexOf(cliArgs, "--experimental-precision");
-            if (expIdx >= 0 && expIdx + 1 < cliArgs.Length)
-            {
-                var raw = cliArgs[expIdx + 1].ToLowerInvariant();
-                WirePrecision? forced = raw switch
-                {
-                    "legacy"      => WirePrecision.Legacy,
-                    "oldhighprec" => WirePrecision.OldHighPrec,
-                    _             => null,
-                };
-                if (forced.HasValue)
-                {
-                    FirmwareCapabilities.OverridePrecision = forced;
-                    DebugLogger.Log($"App.OnStartup: --experimental-precision {raw} (forcing {forced})");
-                }
-                else if (raw == "newhighprec")
-                {
-                    DebugLogger.Log("App.OnStartup: --experimental-precision newhighprec is parked in v2.4 (untested on Ultra/Master hardware) — see branch parked/newhighprec-untested");
-                }
-                else
-                {
-                    DebugLogger.Log($"App.OnStartup: --experimental-precision arg '{raw}' not recognised (expected legacy|oldhighprec)");
-                }
-            }
 
             // --verbose-log enables packet-level hex dumps in debug.log
             // (every `-> [b6 04 ...]` send and `<- [...]` echo from
@@ -110,18 +65,6 @@ namespace WpfApp
             {
                 DebugLogger.Verbose = true;
                 DebugLogger.Log("App.OnStartup: --verbose-log enabled (packet hex dumps will appear)");
-            }
-
-            // v2.4.1-beta.4..20 are diagnostic builds for the gen-2 OEM
-            // firmware investigation. Force verbose logging ON by default.
-            // beta.19's fallback prepended the reportId byte to the data,
-            // making the payload 65 bytes on a 64-byte descriptor — still
-            // rejected. beta.20 fix: drop the prefix entirely and send the
-            // 64-byte payload as-is via sendReport(0, data).
-            if (!DebugLogger.Verbose)
-            {
-                DebugLogger.Verbose = true;
-                DebugLogger.Log("App.OnStartup: forcing Verbose=true (beta.20 — JS sendReport fallback drops the reportId byte entirely on no-Report-ID descriptors)");
             }
 
             // --firmware-too-old-demo [fwHex] launches the FirmwareTooOldDialog

@@ -450,3 +450,12 @@ tools/antler-bundle*.js
 
 # Release staging output from tools/release.ps1
 dist/
+
+# A75 Control Lab generated output and local captures
+/A75Lab/build/
+*.log.old
+/a75-perf*.json
+/A75-*-capture*.json
+/A75-offline-draft*.json
+/a75-usb-identity*.json
+/A75-audio-tests/

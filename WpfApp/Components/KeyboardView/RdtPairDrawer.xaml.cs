@@ -38,47 +38,48 @@ public partial class RdtPairDrawer : UserControl
 
     public void SetPair(byte pressSlot, string pressLabel,
                         byte releaseSlot, string releaseLabel,
-                        double ap, double ds, double us)
+                        double ap, double ds, double us, bool originalA75=false)
     {
         PressSlot = pressSlot;
         ReleaseSlot = releaseSlot;
 
         TitleText.Text = $"{pressLabel} → {releaseLabel}";
         DsKeyLabel.Text = $"{pressLabel} · on press";
-        UsKeyLabel.Text = $"{releaseLabel} · on release";
+        ApHeading.Text = originalA75 ? "Trigger point (press key)" : "Trigger point (shared)";
+        UsKeyLabel.Text = $"{(originalA75 ? pressLabel : releaseLabel)} · on release";
 
         _suppress = true;
         try
         {
-            ApSlider.Value = Clamp(ap, ApSlider.Minimum, ApSlider.Maximum);
-            DsSlider.Value = Clamp(ds, DsSlider.Minimum, DsSlider.Maximum);
-            UsSlider.Value = Clamp(us, UsSlider.Minimum, UsSlider.Maximum);
-            ApValue.Text = $"{ApSlider.Value:0.0#} mm";
-            DsValue.Text = $"{DsSlider.Value:0.0#} mm";
-            UsValue.Text = $"{UsSlider.Value:0.0#} mm";
+            ApSlider.Value = Clamp(Math.Round(ap, 1, MidpointRounding.AwayFromZero), ApSlider.Minimum, ApSlider.Maximum);
+            DsSlider.Value = Clamp(Math.Round(ds, 1, MidpointRounding.AwayFromZero), DsSlider.Minimum, DsSlider.Maximum);
+            UsSlider.Value = Clamp(Math.Round(us, 1, MidpointRounding.AwayFromZero), UsSlider.Minimum, UsSlider.Maximum);
+            ApValue.Text = $"{ApSlider.Value:0.0} mm";
+            DsValue.Text = $"{DsSlider.Value:0.0} mm";
+            UsValue.Text = $"{UsSlider.Value:0.0} mm";
         }
         finally { _suppress = false; }
     }
 
     private void ApSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        ApValue.Text = $"{e.NewValue:0.0#} mm";
+        ApValue.Text = $"{e.NewValue:0.0} mm";
         if (_suppress) return;
-        ApValueChanged?.Invoke(this, e.NewValue);
+        ApValueChanged?.Invoke(this, Math.Round(e.NewValue, 1, MidpointRounding.AwayFromZero));
     }
 
     private void DsSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        DsValue.Text = $"{e.NewValue:0.0#} mm";
+        DsValue.Text = $"{e.NewValue:0.0} mm";
         if (_suppress) return;
-        DsValueChanged?.Invoke(this, e.NewValue);
+        DsValueChanged?.Invoke(this, Math.Round(e.NewValue, 1, MidpointRounding.AwayFromZero));
     }
 
     private void UsSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        UsValue.Text = $"{e.NewValue:0.0#} mm";
+        UsValue.Text = $"{e.NewValue:0.0} mm";
         if (_suppress) return;
-        UsValueChanged?.Invoke(this, e.NewValue);
+        UsValueChanged?.Invoke(this, Math.Round(e.NewValue, 1, MidpointRounding.AwayFromZero));
     }
 
     private void CloseButton_Click(object sender, RoutedEventArgs e)

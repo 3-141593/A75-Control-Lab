@@ -49,7 +49,7 @@
     </UserControl.Resources>
 
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-        <TextBlock Text="Release Dual-Trigger pairs:"
+        <TextBlock Text="Release Dual-Trigger pair:"
                    FontFamily="{DynamicResource DdFontSans}"
                    FontSize="11"
                    Foreground="{DynamicResource DdFg3}"

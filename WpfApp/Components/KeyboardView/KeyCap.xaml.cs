@@ -23,6 +23,7 @@ public partial class KeyCap : UserControl
 {
     // OEM A75 Ultra dead zones in mm (null = keyboard's value, not loaded).
     // Plain properties: nothing on the keycap renders them.
+    internal bool A75Chrome { get; set; }
     public double? TopDeadZone { get; set; }
     public double? BottomDeadZone { get; set; }
 
@@ -268,7 +269,14 @@ public partial class KeyCap : UserControl
     // pegs at 100% rather than overflowing.
     private const double LiveDepthMaxMm = 4.0;
 
-    public bool RapidTriggerActive => Downstroke > 0.0 || Upstroke > 0.0;
+    private bool? _globalRtIndicator;
+    public void SetGlobalRtIndicator(bool enabled)
+    {
+        if (_globalRtIndicator == enabled) return;
+        _globalRtIndicator = enabled;
+        RefreshVisuals();
+    }
+    public bool RapidTriggerActive => _globalRtIndicator ?? (Downstroke > 0.0 || Upstroke > 0.0);
 
     // ---- Events ---------------------------------------------------------------
 
@@ -323,10 +331,28 @@ public partial class KeyCap : UserControl
         if (d is KeyCap c) c.UpdateLiveDepthBar();
     }
 
+    private bool _showLiveDepth;
+    internal bool ShowLiveDepth
+    {
+        get => _showLiveDepth;
+        set
+        {
+            if (_showLiveDepth == value) return;
+            _showLiveDepth = value;
+            UpdateLiveDepthBar();
+            if (RtBadge != null) RtBadge.Visibility = !value && RapidTriggerActive ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
     private void UpdateLiveDepthBar()
     {
         if (DepthBar == null || DepthFill == null) return;
         var depth = LiveDepth;
+        if (DepthValue != null)
+        {
+            DepthValue.Visibility = ShowLiveDepth ? Visibility.Visible : Visibility.Collapsed;
+            if (ShowLiveDepth) DepthValue.Text = $"{depth:0.0} mm";
+        }
         if (depth <= 0.0)
         {
             DepthBar.Visibility = Visibility.Collapsed;
@@ -336,7 +362,7 @@ public partial class KeyCap : UserControl
         DepthBar.Visibility = Visibility.Visible;
         // Track width = cap width minus the bar's left+right margin (3+3=6).
         double trackWidth = Math.Max(0, Width - 6.0);
-        double fraction = Math.Min(1.0, depth / LiveDepthMaxMm);
+        double fraction = Math.Min(1.0, depth / (A75Chrome ? 2.55 : LiveDepthMaxMm));
         DepthFill.Width = trackWidth * fraction;
     }
 
@@ -502,6 +528,18 @@ public partial class KeyCap : UserControl
         Root.Background = background;
         Root.Effect = effect;
 
+        if(A75Chrome)
+        {
+            Root.CornerRadius=new CornerRadius(5);
+            Root.Background=A75BoardChrome.Key;
+            double t=Math.Clamp((ActuationPoint-0.2)/1.8,0,1);
+            var apColor=new SolidColorBrush(Color.FromRgb((byte)Math.Round(255+(149-255)*t),(byte)Math.Round(255+(117-255)*t),(byte)Math.Round(255+(205-255)*t)));
+            Root.BorderBrush=(IsSelected||IsMarqueePreview)?A75BoardChrome.Accent:RapidTriggerActive?borderBrush:apColor;
+            valueColor=apColor;
+            Root.BorderThickness=new Thickness(IsSelected||IsMarqueePreview?3:1);
+            Root.Effect=null;
+        }
+
         // Dim modifier-key labels slightly — matches the JSX intent for non-letter keys.
         if (LabelText != null)
         {
@@ -522,6 +560,7 @@ public partial class KeyCap : UserControl
                         : _brKeyText!;
             }
             LabelText.FontWeight = IsSelected ? FontWeights.SemiBold : FontWeights.Medium;
+            if(A75Chrome){LabelText.Foreground=A75BoardChrome.Ink;LabelText.FontSize=13;}
         }
 
         // TopText (top-center): shows either the customized AP value or the
@@ -559,14 +598,22 @@ public partial class KeyCap : UserControl
         // readable against the purple-tinted selected background.
         if (RtBadge != null)
         {
-            RtBadge.Visibility = RapidTriggerActive ? Visibility.Visible : Visibility.Collapsed;
+            RtBadge.Visibility = !ShowLiveDepth && RapidTriggerActive ? Visibility.Visible : Visibility.Collapsed;
             RtBadge.Foreground = IsSelected ? _brFg1! : _brAccentHi!;
+            if (A75Chrome && _globalRtIndicator.HasValue)
+            {
+                RtBadge.FontSize = 8;
+                RtBadge.FontWeight = FontWeights.Medium;
+                RtBadge.Text = WpfApp.Profile.A75EditorState.RtBadgeText((decimal)ActuationPoint,(decimal)Downstroke,(decimal)Upstroke);
+            }
+            else RtBadge.Text = "RT";
         }
 
         // Screen readers / UI Automation: the cap is otherwise an unnamed
         // custom element (was the case through 2.7.2).
         var spoken = $"{RemappedLabel ?? Label} key, actuation {ActuationPoint:0.0} millimetres";
-        if (RapidTriggerActive) spoken += ", Rapid Trigger on";
+        if (RapidTriggerActive) spoken += A75Chrome && _globalRtIndicator.HasValue
+            ? $", Rapid Trigger on, {RtBadge?.Text} millimetres (downstroke, upstroke)" : ", Rapid Trigger on";
         if (RemappedLabel is not null && RemappedLabel != Label) spoken += $", remapped from {Label}";
         if (IsSelected) spoken += ", selected";
         System.Windows.Automation.AutomationProperties.SetName(this, spoken);

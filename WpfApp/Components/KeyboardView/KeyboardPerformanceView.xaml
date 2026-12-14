@@ -9,22 +9,25 @@
              d:DesignHeight="900" d:DesignWidth="1320"
              Background="{DynamicResource DdBgBase}"
              Focusable="True">
+    <UserControl.Resources>
+        <ResourceDictionary Source="/A75EditorStyles.xaml"/>
+    </UserControl.Resources>
     <Grid>
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="Auto"/>
-        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
 
-        <!-- Canvas column -->
-        <ScrollViewer x:Name="MainScroll" Grid.Column="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False" Style="{StaticResource DdThinScrollViewer}">
-        <Grid x:Name="MainColumn" Margin="16,16,12,16">
+        <!-- Scrollable keyboard and controls; save footer is outside this scroll. -->
+        <ScrollViewer x:Name="MainScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False" Style="{StaticResource DdThinScrollViewer}">
+        <Grid x:Name="MainColumn" Margin="18,16,18,12">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
@@ -55,7 +58,7 @@
                          full text. ToolTip binds to .Text so it always
                          matches whatever RefreshHeaderAndBanner set. -->
                     <TextBlock x:Name="HeaderTitle"
-                               Text="DrunkDeer A75 Pro · click any key to edit"
+                               Text="DrunkDeer A75 · click any key to edit"
                                FontFamily="{DynamicResource DdFontSans}"
                                FontSize="20"
                                FontWeight="SemiBold"
@@ -125,19 +128,7 @@
                             Foreground="{DynamicResource DdFg2}"
                             Cursor="Hand"
                             Click="LoadFromKeyboardButton_Click"/>
-                    <Button x:Name="SyncButton"
-                            Content="Sync to keyboard"
-                            ToolTip="Push the current profile to the keyboard."
-                            Padding="16,8"
-                            VerticalAlignment="Center"
-                            FontFamily="{DynamicResource DdFontSans}"
-                            FontSize="12"
-                            FontWeight="Medium"
-                            Background="{DynamicResource DdAccent}"
-                            Foreground="{DynamicResource DdFg1}"
-                            BorderThickness="0"
-                            Cursor="Hand"
-                            Click="SyncButton_Click"/>
+
                 </StackPanel>
                 </WrapPanel>
             </Grid>
@@ -298,7 +289,7 @@
             <!-- Phase G: global mode toggles. Wired in code-behind to a
                  ProfileSettings instance; values flow into the common-switch
                  packet on Sync. Hidden in Remap mode. -->
-            <StackPanel Grid.Row="3" Orientation="Vertical" Margin="0,0,0,16">
+            <StackPanel Grid.Row="5" Orientation="Vertical" Margin="0,16,0,8">
                 <kbview:ModeStrip x:Name="ModeStrip" Margin="0,0,0,8"/>
                 <!-- LW pair editor — visible only when Last Win is on AND
                      we're in Performance (not Remap) mode. Pairs persist
@@ -312,19 +303,20 @@
             </StackPanel>
 
             <!-- Phase F: quick-select pills above the canvas. -->
-            <kbview:QuickSelectBar x:Name="QuickSelectBar" Grid.Row="4" Margin="0,0,0,12"/>
+            <kbview:QuickSelectBar x:Name="QuickSelectBar" Grid.Row="3" Margin="0,0,0,12"/>
 
-            <Border Grid.Row="5"
+            <Border Grid.Row="4"
                     x:Name="CanvasBorder"
+                    MinHeight="240"
                     Background="{DynamicResource DdSurface1}"
                     BorderBrush="{DynamicResource DdBorderThin}"
                     BorderThickness="1"
                     CornerRadius="{DynamicResource DdRadiusLg}"
                     Padding="16,22"
                     ClipToBounds="True"
-                    MouseLeftButtonDown="Canvas_MouseLeftButtonDown"
-                    MouseMove="Canvas_MouseMove"
-                    MouseLeftButtonUp="Canvas_MouseLeftButtonUp"
+                    PreviewMouseLeftButtonDown="Canvas_MouseLeftButtonDown"
+                    PreviewMouseMove="Canvas_MouseMove"
+                    PreviewMouseLeftButtonUp="Canvas_MouseLeftButtonUp"
                     LostMouseCapture="Canvas_LostMouseCapture">
                 <Grid>
                     <!-- Viewbox so the keyboard scales to fit available space.
@@ -358,9 +350,6 @@
                 </Grid>
             </Border>
 
-            <!-- Phase F: bottom preset bar (FPS / Typing / Reset). Hidden in Remap mode. -->
-            <kbview:PresetBar x:Name="PresetBar" Grid.Row="6" Margin="0,16,0,0"/>
-
             <!-- Only shown when the active layout has slots not yet verified on hardware. -->
             <StackPanel x:Name="UncertainLegend" Grid.Row="7" Orientation="Horizontal" Margin="0,16,0,0" HorizontalAlignment="Center" Visibility="Collapsed">
                 <Rectangle Width="9" Height="9" RadiusX="2" RadiusY="2" Fill="#FFFFAB40" VerticalAlignment="Center"/>
@@ -370,17 +359,9 @@
                            Foreground="{DynamicResource DdFg3}"
                            VerticalAlignment="Center" Margin="6,0,0,0"/>
             </StackPanel>
-        </Grid>
-        </ScrollViewer>
-
-        <!-- Drawer column — the single right-side drawer now handles both
-             actuation tuning and remapping (click the code pill to rebind).
-             The separate RemapDrawer is gone. The RdtPairDrawer occupies
-             the same slot and is shown mutually-exclusively when the user
-             is editing an RDT pair. -->
-        <Grid x:Name="DrawerColumn" Grid.Column="1">
+        <Grid x:Name="DrawerColumn" Grid.Row="6" Margin="0,8,0,0">
             <Grid.RowDefinitions>
-                <RowDefinition x:Name="DrawerRow" Height="*"/>
+                <RowDefinition x:Name="DrawerRow" Height="Auto"/>
                 <RowDefinition x:Name="UltraSettingsRow" Height="Auto"/>
             </Grid.RowDefinitions>
             <kbview:ActuationDrawer x:Name="Drawer"/>
@@ -390,7 +371,7 @@
                  Shown in the side panel only while no key is selected, so the
                  key editor (Rapid Trigger, dead zones) always gets the full
                  panel. -->
-            <Border x:Name="UltraSettingsPanel" Grid.Row="1" Width="360" Visibility="Collapsed"
+            <Border x:Name="UltraSettingsPanel" Grid.Row="1" Visibility="Collapsed"
                     Background="{DynamicResource DdSurface2}" BorderBrush="{DynamicResource DdBorderThin}"
                     BorderThickness="1,1,0,0" Padding="24,18,24,22">
                 <StackPanel>
@@ -486,5 +467,23 @@
                 </StackPanel>
             </Border>
         </Grid>
+        </Grid>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="1" Margin="18,8,18,14">
+            <WrapPanel>
+            <Button x:Name="SyncButton" Content="Save changes" Style="{StaticResource A75EditorButton}"
+                    HorizontalAlignment="Left" Padding="14,8" MinHeight="34"
+                    FontFamily="{DynamicResource DdFontSans}" FontSize="13" FontWeight="Medium"
+                    ToolTip="Save performance settings to this local profile. No USB reports are sent."
+                    Click="SyncButton_Click" Margin="0,0,8,0"/>
+            <Button x:Name="ApplyActuationTrialButton" Content="Apply to keyboard" Style="{StaticResource A75EditorButton}"
+                    Padding="14,8" MinHeight="34" Background="#6C419A" Foreground="#FFFFFF" BorderBrush="#B39DDB"
+                    ToolTip="Apply actuation, Rapid Trigger or the supported advanced pair mode. Lighting is not changed."
+                    Visibility="Collapsed" Click="ApplyActuationTrial_Click"/>
+            </WrapPanel>
+            <TextBlock x:Name="SaveStatus" Text="Offline · No reports sent."
+                       Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{DynamicResource DdFg3}" FontSize="12"/>
+        </StackPanel>
     </Grid>
 </UserControl>

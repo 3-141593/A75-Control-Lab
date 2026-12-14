@@ -1,0 +1,27 @@
+Original A75 0x0027 — remaining evidence (optional, separate from speed testing)
+Use the existing capture-performance.js observer and PERFORMANCE-CAPTURE.txt
+setup. Close Control Lab completely; use a temporary official-driver profile,
+backup settings and a second keyboard. Start with Last Win/RDT/Turbo off.
+The existing recordings are sufficient for ordinary RT and depth polling; do
+not repeat them. The observer only records official UI communication.
+
+Mixed per-key RT:
+If the official interface has a genuine individual RT enable/disable control,
+keep global RT on and set Q/W AP=1.0, DS=0.3, US=0.5. Apply. Capture
+"mixed-rt-off-q" while disabling only Q's RT, leaving W enabled, then apply.
+Capture "mixed-rt-on-q" when enabling only Q again and applying. Note exact
+UI controls and whether Q still retriggers. If there is no genuine per-key
+switch, do not simulate it by guessing zero sensitivity. Report that instead.
+
+Advanced modes (only if available):
+Set a harmless ordinary custom remap (e.g. Fn+J to Numpad1) through the official
+UI and save before starting; note that remap. Capture "lw-alt-pair" configuring
+one pair other than A/D (e.g. J/K); note first/second key. Capture "lw-clear"
+removing the pair and turning Last Win off, apply, and verify Fn+J remains.
+Capture "rdt-alt-pair" configuring a different press/release pair from Q/E
+(e.g. U/I) with AP=1.0, DS=0.3, US=0.5 where permitted; note values. Capture
+"rdt-clear" removing the pair and disabling RDT, apply, and verify Fn+J.
+Do not force unsupported options. Restore normal settings in the official UI.
+Export copy(a75Perf.json()) as usual. These tests are not necessary to try
+v0.18 speed; they are to resolve remaining protocol ambiguities before writes
+can be enabled. No firmware updates or dangerous Fn/Fn2 shortcuts.

@@ -53,8 +53,8 @@ public partial class UnsyncedChangesDialog : Window
         var dlg = new UnsyncedChangesDialog();
         if (owner is not null) dlg.Owner = owner;
         dlg.HeaderSubtitle.Text =
-            $"\"{fromProfileName}\" has changes that haven't been pushed to the keyboard yet. " +
-            $"Push them before switching to \"{toProfileName}\", or discard them and start fresh?";
+            $"\"{fromProfileName}\" has performance edits not yet confirmed locally. " +
+            $"Save them locally before switching to \"{toProfileName}\", or discard them and start fresh?";
         dlg.ShowDialog();
         return dlg.resultValue;
     }

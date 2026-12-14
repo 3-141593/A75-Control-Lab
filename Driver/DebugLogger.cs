@@ -6,7 +6,7 @@ public static class DebugLogger
 {
     public static readonly string LogPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "DrunkDeer Control",
+        "A75 Control Lab",
         "debug.log"
     );
 

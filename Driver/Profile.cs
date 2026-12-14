@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -170,6 +170,7 @@ public sealed record Profile
         {
             var k = Keys_Array[i];
             if (k is null) continue;
+            k.Action_Point = Math.Round(k.Action_Point, 1, MidpointRounding.AwayFromZero);
             if (k.Action_Point > apMax) k.Action_Point = apMax;
             else if (k.Action_Point != 0 && k.Action_Point < apMin) k.Action_Point = apMin;
             if (k.Downstroke > dsMax) k.Downstroke = dsMax;
@@ -387,6 +388,10 @@ public record ProfileItem : INotifyPropertyChanged
         get { return remapProfile; }
         set { SetField(ref remapProfile, value, nameof(RemapProfile)); }
     }
+
+    // Offline A75-specific draft, saved with the profile; not consumed by legacy sync.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public A75Draft? A75Draft { get; set; }
 
     public LightingProfile? LightingProfile
     {

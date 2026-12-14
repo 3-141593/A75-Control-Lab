@@ -11,7 +11,7 @@
         Title="Process Triggers" Height="460" Width="600"
         UseLayoutRounding="True"
         RenderOptions.BitmapScalingMode="HighQuality"
-        WindowStartupLocation="CenterOwner">
+        WindowStartupLocation="CenterOwner" PreviewKeyDown="Window_PreviewKeyDown">
 
     <Window.Resources>
         <local:ProcessToImageConverter x:Key="ProcessToImageConverter" />
@@ -137,6 +137,8 @@
             <!-- Bottom -->
             <Border Grid.Row="2" Padding="16,10" Background="{StaticResource DdBgHeader}"
                     CornerRadius="0,0,12,12">
+                <StackPanel>
+                <TextBlock Name="StatusText" TextWrapping="Wrap" Foreground="{StaticResource DdFg2}" Margin="0,0,0,6"/>
                 <Button Click="AddProcessManually_Click"
                         Style="{StaticResource GlassSubtleBtn}" HorizontalAlignment="Left">
                     <StackPanel Orientation="Horizontal">
@@ -145,6 +147,7 @@
                         <TextBlock Text="Browse..." FontSize="{StaticResource DdFsSm}" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
+                </StackPanel>
             </Border>
         </Grid>
     </Border>

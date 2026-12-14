@@ -1,4 +1,4 @@
-﻿using Driver;
+using Driver;
 using HidSharp;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -59,6 +59,7 @@ public sealed class ProfileManager(KeyboardManager keyboardManager, Settings set
         {
             if (!EqualityComparer<int>.Default.Equals(currentIndex, value))
             {
+                CancelA75PendingSwitch();
                 currentIndex = value;
                 CurrentProfileChanged?.Invoke(currentIndex, Profiles[currentIndex]);
             }
@@ -83,19 +84,53 @@ public sealed class ProfileManager(KeyboardManager keyboardManager, Settings set
 
     public sealed record ProfileSnapshot(string ProfileJson, string? RemapJson);
 
-    private readonly HashSet<ProfileItem> _unsyncedProfiles = new();
-    private readonly Dictionary<ProfileItem, ProfileSnapshot> _snapshots = new();
+    private readonly HashSet<ProfileItem> _unsyncedProfiles = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<ProfileItem, ProfileSnapshot> _snapshots = new(ReferenceEqualityComparer.Instance);
 
     public event Action<ProfileItem>? UnsyncedStateChanged;
 
-    public bool HasUnsyncedChanges(ProfileItem item) =>
-        _unsyncedProfiles.Contains(item);
+    public bool HasUnsyncedChanges(ProfileItem item) => _unsyncedProfiles.Contains(item);
+
+    // Final check before prompting or synchronizing: stale dirty flags must
+    // not survive an actual undo. Do not require a disk write to clear them.
+    public bool HasActualUnsyncedChanges(ProfileItem item)
+    {
+        if (!_unsyncedProfiles.Contains(item)) return false;
+        MarkUnsynced(item, logDifference:true);
+        return _unsyncedProfiles.Contains(item);
+    }
+
+    internal KeySetting? SavedPerformanceKey(ProfileItem item,int slot)
+    {
+        if(!_snapshots.TryGetValue(item,out var snapshot))return null;
+        try
+        {
+            var saved=JsonSerializer.Deserialize<Driver.Profile>(snapshot.ProfileJson,options);
+            return saved?.Keys_Array is { } keys && slot>=0 && slot<keys.Length ? keys[slot] : null;
+        }
+        catch(Exception ex){DebugLogger.Log("Saved performance key unavailable: "+ex.Message);return null;}
+    }
 
     public IReadOnlyCollection<ProfileItem> UnsyncedProfiles => _unsyncedProfiles;
 
-    public void MarkUnsynced(ProfileItem item)
+    public void MarkUnsynced(ProfileItem item,bool logDifference=false)
     {
         if (item is null) return;
+        if (_snapshots.TryGetValue(item,out var snapshot))
+        {
+            try
+            {
+                var saved=JsonSerializer.Deserialize<Driver.Profile>(snapshot.ProfileJson,options);
+                var remap=snapshot.RemapJson is null ? null : JsonSerializer.Deserialize<RemapProfile>(snapshot.RemapJson,options);
+                if(saved is not null)
+                {
+                    var difference=A75EditorState.PerformanceDifference(item.Profile,item.RemapProfile,saved,remap);
+                    if(difference is null){MarkSynced(item);return;}
+                    if(logDifference)DebugLogger.Log($"Performance dirty '{item.Name}': {difference}");
+                }
+            }
+            catch(Exception ex) { DebugLogger.Log("Local comparison failed: "+ex.Message); }
+        }
         if (_unsyncedProfiles.Add(item))
             UnsyncedStateChanged?.Invoke(item);
     }
@@ -264,7 +299,8 @@ public sealed class ProfileManager(KeyboardManager keyboardManager, Settings set
         var item = new ProfileItem
         {
             Name = GenerateUniqueName("Default"),
-            Profile = new Driver.Profile { Showname = "Default", Storagename = "Default" },
+            Profile = new Driver.Profile { Showname = "Default", Storagename = "Default", Keys_Array = DefaultA75Keys() },
+            A75Draft = new A75Draft(),
             IsDefault = true,
             IsDirty = false,
         };
@@ -292,6 +328,7 @@ public sealed class ProfileManager(KeyboardManager keyboardManager, Settings set
             {
                 Name = GenerateUniqueName(name),
                 Profile = profile,
+                A75Draft = new A75Draft(),
                 IsDirty = false,
             };
             Save(item);
@@ -483,7 +520,8 @@ public sealed class ProfileManager(KeyboardManager keyboardManager, Settings set
             item = new ProfileItem
             {
                 Name = newName,
-                Profile = new Driver.Profile { Showname = newName, Storagename = newName },
+                Profile = new Driver.Profile { Showname = newName, Storagename = newName, Keys_Array = DefaultA75Keys() },
+                A75Draft = new A75Draft(),
             };
         }
         item.IsDirty = false;
@@ -495,6 +533,8 @@ public sealed class ProfileManager(KeyboardManager keyboardManager, Settings set
         DebugLogger.Log($"CreateProfile: '{item.Name}' ({(copyFrom is null ? "blank" : "copy")})");
         return item;
     }
+
+    private static KeySetting[] DefaultA75Keys() => Enumerable.Range(0,126).Select(_=>new KeySetting{Action_Point=2m}).ToArray();
 
     private string GenerateUniqueName(string baseName)
     {
@@ -532,6 +572,32 @@ public sealed class ProfileManager(KeyboardManager keyboardManager, Settings set
             DebugLogger.Log($"  EXCEPTION {e}");
             MessageBox.Show(e.Message);
         }
+    }
+
+    // Lab offline mode: confirm local performance changes and advance the
+    // local revert baseline. Never push to HID or emit a sync notification.
+    public void SavePerformanceLocal(ProfileItem item)
+    {
+        if (!Profiles.Contains(item)) throw new InvalidOperationException("Profile no longer exists.");
+        if (A75Safety.LiveEnabled) throw new InvalidOperationException("Local-only confirmation requires offline mode.");
+        lock (_saveTimersLock)
+        {
+            if (_saveTimers.Remove(item, out var timer)) timer.Dispose();
+        }
+        Save(item);
+        item.IsDirty = false;
+        CaptureSnapshot(item);
+        if (_unsyncedProfiles.Remove(item)) UnsyncedStateChanged?.Invoke(item);
+        DebugLogger.Log($"Saved local performance profile '{item.Name}' (no USB transmission)");
+    }
+
+    public void SaveA75Draft(ProfileItem item, A75Draft draft)
+    {
+        if (!Profiles.Contains(item)) throw new InvalidOperationException("Profile no longer exists.");
+        _ = draft.BuildRemap(); _ = draft.BuildLighting();
+        var previous = item.A75Draft;
+        item.A75Draft = draft.Copy();
+        try { Save(item); } catch { item.A75Draft = previous; throw; }
     }
 
     private void Save(ProfileItem item)
@@ -670,7 +736,130 @@ public sealed class ProfileManager(KeyboardManager keyboardManager, Settings set
     // result (SwitchTo, ApplyCurrentProfile, hotkey handlers).
     public void PushCurrentProfile() => _ = PushCurrentProfileAsync();
 
+    public Settings A75NotificationSettings => settings;
+    public event Action<long, string, PushResult>? A75PushCompleted;
+    private long _a75Request;
+    public bool IsLatestA75Request(long request) =>
+        System.Threading.Interlocked.Read(ref _a75Request) == request;
+
     public async Task<PushResult> PushCurrentProfileAsync()
+    {
+        long request = System.Threading.Interlocked.Increment(ref _a75Request);
+        string name = CurrentIndex >= 0 && CurrentIndex < Profiles.Count
+            ? Profiles[CurrentIndex].Name : "Profile";
+        PushResult outcome;
+        try { outcome = await PushCurrentProfileCoreAsync().ConfigureAwait(false); }
+        catch (Exception ex)
+        {
+            DebugLogger.Log($"A75 push failed: {ex}");
+            outcome = new PushResult(false, false, false, 0);
+        }
+        if (!IsLatestA75Request(request))
+            return outcome with { Ok = false, Superseded = true };
+        if (!outcome.Superseded)
+        {
+            try { A75PushCompleted?.Invoke(request, name, outcome); }
+            catch (Exception ex) { DebugLogger.Log($"A75 notification callback: {ex.Message}"); }
+        }
+        return outcome;
+    }
+    // Session-only opt-in. Selection/hotkey/process hooks share the same guarded
+    // saved-profile path; no startup writes, retries or general-driver fallback.
+    private readonly A75SwitchQueue<ProfileItem> _a75SwitchQueue = new();
+    public bool A75AutoSyncEnabled => _a75SwitchQueue.Enabled;
+    public bool A75FastSyncEnabled { get; private set; }
+    public void SetA75FastSync(bool enabled)
+    {
+        if(enabled && !A75AutoSyncEnabled)throw new InvalidOperationException("Enable automatic profile synchronization first.");
+        CancelA75PendingSwitch();
+        A75FastSyncEnabled=enabled;
+        DebugLogger.Log($"A75 fast automatic synchronization: {enabled}.");
+    }
+    private int _a75ModalWaitTicks;
+    private System.Windows.Threading.DispatcherTimer? _a75SwitchTimer;
+    public void SetA75AutoSync(bool enabled)
+    {
+        CancelA75PendingSwitch();
+        if (enabled && !A75RgbTrial.HardwareSessionAvailable)
+            throw new InvalidOperationException("Hardware access is unavailable. If a previous operation failed, check the keyboard and restart the application.");
+        _a75SwitchQueue.SetEnabled(enabled);
+        if(!enabled) A75FastSyncEnabled=false;
+        if(enabled) A75RgbTrial.InvalidateConfigurationCache();
+    }
+    private void CancelA75PendingSwitch()
+    {
+        _a75SwitchTimer?.Stop();
+        _a75SwitchQueue.Cancel();
+    }
+    private void QueueA75Switch(ProfileItem item, bool processTriggered)
+    {
+        CancelA75PendingSwitch();
+        if (!A75RgbTrial.Enabled || !_a75SwitchQueue.Queue(item)) return;
+        if (_a75SwitchTimer is null)
+        {
+            _a75SwitchTimer = new System.Windows.Threading.DispatcherTimer
+            { Interval = TimeSpan.FromMilliseconds(750) };
+            _a75SwitchTimer.Tick += (_, _) =>
+            {
+                // A shorter deliberate-switch delay may elapse while a
+                // confirmation window is closing. Wait for it (not a HID retry),
+                // with a bounded timeout; the newest queued profile still wins.
+                if (System.Windows.Interop.ComponentDispatcher.IsThreadModal && ++_a75ModalWaitTicks <= 20)
+                {
+                    _a75SwitchTimer!.Interval=TimeSpan.FromMilliseconds(100);
+                    return;
+                }
+                var pending = _a75SwitchQueue.Take();
+                _a75SwitchTimer?.Stop();
+                // Do not send while a WPF safety/confirmation dialog is open.
+                // Dropped requests are not retried; user can explicitly apply.
+                if (pending is not null && A75AutoSyncEnabled && IsSelected(pending) &&
+                    !System.Windows.Interop.ComponentDispatcher.IsThreadModal)
+                    ApplySavedA75ProfileTrial(changesOnly:true);
+                else if (pending is not null)
+                    DebugLogger.Log($"A75 auto-sync skipped: target='{pending.Name}', enabled={A75AutoSyncEnabled}, selected={IsSelected(pending)}, modal={System.Windows.Interop.ComponentDispatcher.IsThreadModal}.");
+            };
+        }
+        _a75ModalWaitTicks=0;
+        _a75SwitchTimer.Interval=TimeSpan.FromMilliseconds(processTriggered ? 750 : A75FastSyncEnabled ? 25 : 100);
+        _a75SwitchTimer.Start();
+    }
+    // Explicit tray action or session-opted-in switch.
+    // Read the saved snapshot, not an unsaved Remap/Lighting editor draft.
+    public string ApplySavedA75ProfileTrial(bool changesOnly=false)
+    {
+        CancelA75PendingSwitch();
+        long request=System.Threading.Interlocked.Increment(ref _a75Request);
+        string name="Profile";
+        PushResult outcome;
+        try
+        {
+            if(CurrentIndex<0 || CurrentIndex>=Profiles.Count)throw new InvalidOperationException("Select a profile first.");
+            var item=Profiles[CurrentIndex];name=item.Name;
+            if(HasUnsyncedChanges(item))throw new InvalidOperationException("Save the Performance changes first.");
+            ProfileItem saved;
+            lock(_fileLock)
+            {
+                var entry=ProfileFileNames.FirstOrDefault(x=>ReferenceEquals(x.Item1,item));
+                if(entry is null || entry.Item2!=name)throw new InvalidOperationException("Save this profile before applying it.");
+                saved=JsonSerializer.Deserialize<ProfileItem>(File.ReadAllText(Path.Combine(profileDir,entry.Item2+".json")),options)
+                    ?? throw new InvalidOperationException("The saved profile is empty.");
+            }
+            DebugLogger.Log($"A75 saved-profile sync: target='{name}', automatic={changesOnly}, globalLighting={settings.A75GlobalLighting}.");
+            int count=A75RgbTrial.ApplyFullProfile(A75EditorState.ForTransmission(saved),includeLighting:!settings.A75GlobalLighting,changesOnly:changesOnly,fastTiming:changesOnly && A75FastSyncEnabled);
+            outcome=new PushResult(true,false,false,count);
+        }
+        catch(Exception ex)
+        {
+            SetA75AutoSync(false); // refuse further automatic attempts after any failure
+            DebugLogger.Log("A75 full-profile trial: "+ex.Message);
+            outcome=new PushResult(false,false,false,0,BlockedReason:ex.Message);
+        }
+        LastPushSummary=outcome.Ok ? (outcome.PacketCount==0 ? "No changed configuration reports; matches last successful session transmission (not firmware readback)." : $"Profile sent: {outcome.PacketCount} configuration reports; readback not verified.") : "Profile synchronization failed.";
+        try{A75PushCompleted?.Invoke(request,name,outcome);}catch(Exception ex){DebugLogger.Log("A75 notification callback: "+ex.Message);}
+        return outcome.Ok ? $"Sent {outcome.PacketCount} reports. Check typing, lighting and performance. Firmware readback not verified." : outcome.BlockedReason ?? "Transmission not confirmed.";
+    }
+    private async Task<PushResult> PushCurrentProfileCoreAsync()
     {
         if (CurrentIndex < 0 || CurrentIndex >= Profiles.Count)
         {
@@ -691,8 +880,16 @@ public sealed class ProfileManager(KeyboardManager keyboardManager, Settings set
         // keyboard's visual layout. Fall back to A75 Pro's layout when the
         // model is unrecognized — the firmware-slot indices are the same; the
         // only thing the layout drives is the factory-default HID-usage map.
+        // Restrict THIS profile push path to the reported original A75 firmware.
+        if (keyboard.Keyboard.VendorID != 0x352D || keyboard.Keyboard.ProductID != 0x2383
+            || !A75Safety.ApprovedFirmware(keyboard.Specs.KeyboardType, keyboard.Specs.FirmwareVersionNumeric)
+            || keyboard.Specs.IsOemGen2 || keyboard.Specs.IsReadOnly)
+            return new PushResult(false, false, false, 0,
+                BlockedReason: "This A75 firmware has not been enabled for lab configuration writes.");
         var model = KeyboardLayoutResolver.Resolve(keyboard);
-        var layoutFlat = KeyboardLayout.VisualFlatFor(model) ?? KeyboardLayout.A75ProFlat;
+        if (model is null || KeyboardLayout.VisualFlatFor(model) is null)
+            return new PushResult(false, false, false, 0, BlockedReason: "A75 layout could not be resolved.");
+        var layoutFlat = KeyboardLayout.VisualFlatFor(model) ?? throw new InvalidOperationException("Unresolved layout");
         if (model is null)
         {
             // sliqx A75 Ultra v2.5.0 regression triage — detect the silent
@@ -858,28 +1055,8 @@ public sealed class ProfileManager(KeyboardManager keyboardManager, Settings set
 
                 var result = stream.WriteFullProfile(bundle);
                 DebugLogger.Log($"PushCurrentProfile #{mySeq}: attempt 1 finished (ok={result.ok}, disconnected={result.disconnected})");
-                if (!result.ok && !result.disconnected)
-                {
-                    await Task.Delay(200).ConfigureAwait(false);
-                    if (Volatile.Read(ref _pushSeq) == mySeq)
-                    {
-                        var retry = stream.WriteFullProfile(bundle);
-                        DebugLogger.Log($"PushCurrentProfile #{mySeq}: retry finished (ok={retry.ok})");
-                        if (retry.ok)
-                        {
-                            _lastKeymapFingerprint = fingerprint;
-                            _lastKeymapKeyboard = keyboard.Specs;
-                            MarkSynced(current);
-                            CaptureSnapshot(current);
-                        }
-                        return new PushResult(retry.ok, retry.disconnected, false, bundle.Total);
-                    }
-                    else
-                    {
-                        DebugLogger.Log($"PushCurrentProfile #{mySeq}: superseded during retry wait, skipping");
-                        return new PushResult(false, false, true, bundle.Total);
-                    }
-                }
+                // A failed or partial write must not cause another automatic write.
+                if (!result.ok) return new PushResult(false, result.disconnected, false, bundle.Total);
                 // Commit re-push when *either* the new bundle carries
                 // Type-4 pair entries (LW/RDT activation) OR the previous
                 // push did (pair-table flush). Empirically (2026-05-21,
@@ -913,13 +1090,17 @@ public sealed class ProfileManager(KeyboardManager keyboardManager, Settings set
                     if (Volatile.Read(ref _pushSeq) == mySeq)
                     {
                         var commit = stream.WriteFullProfile(bundle);
+                        result = commit;
                         DebugLogger.Log($"PushCurrentProfile #{mySeq}: commit re-push finished (ok={commit.ok}, reason={(currentHasPairs ? "new-has-pairs" : "previous-had-pairs")})");
                     }
                     else
                     {
                         DebugLogger.Log($"PushCurrentProfile #{mySeq}: superseded during commit wait, skipping re-push");
+                        return new PushResult(false, false, true, bundle.Total);
                     }
                 }
+                if (Volatile.Read(ref _pushSeq) != mySeq)
+                    return new PushResult(false, false, true, bundle.Total);
                 if (result.ok)
                 {
                     _lastKeymapFingerprint = fingerprint;
@@ -1715,7 +1896,7 @@ public sealed class ProfileManager(KeyboardManager keyboardManager, Settings set
     // Profile.Settings, RemapProfile.*) which won't trigger ProfileItem's own
     // PropertyChanged event. We use a timer-per-item so two profiles being
     // edited in quick succession don't overwrite each other's save schedule.
-    private readonly Dictionary<ProfileItem, System.Threading.Timer> _saveTimers = new();
+    private readonly Dictionary<ProfileItem, System.Threading.Timer> _saveTimers = new(ReferenceEqualityComparer.Instance);
     private readonly object _saveTimersLock = new();
     private const int SaveDebounceMs = 500;
 
@@ -1819,13 +2000,15 @@ public sealed class ProfileManager(KeyboardManager keyboardManager, Settings set
         return Profiles.IndexOf(profileItem) == CurrentIndex;
     }
 
-    public void SwitchTo(ProfileItem profileItem)
+    public void SwitchTo(ProfileItem profileItem, bool processTriggered=false)
     {
         var i = Profiles.IndexOf(profileItem);
         if (i >= 0 && i < Profiles.Count)
         {
+            bool changed = CurrentIndex != i;
             CurrentIndex = i;
-            PushCurrentProfile();
+            settings.LastProfileUsedName = profileItem.Name;
+            if (changed || !processTriggered) QueueA75Switch(profileItem,processTriggered);
         }
     }
 

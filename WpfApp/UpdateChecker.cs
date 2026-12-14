@@ -71,12 +71,12 @@ public static class UpdateChecker
     // Beta channel: the newest published release of any kind, so a beta
     // tester moves on to the stable release once it supersedes their beta.
     public static Task<UpdateInfo?> CheckAsync(bool includeBetas = false) =>
-        includeBetas ? FetchNewestIncludingBetasAsync() : FetchAsync(ApiUrl);
+        Task.FromResult<UpdateInfo?>(null);
 
     // A specific release (e.g. "v2.6.1") — used to go back to the version
     // the user had before their last update.
     public static Task<UpdateInfo?> FetchByTagAsync(string tag) =>
-        FetchAsync($"https://api.github.com/repos/svumo/DrunkDeer-Control/releases/tags/{Uri.EscapeDataString(tag)}");
+        Task.FromResult<UpdateInfo?>(null);
 
     private static async Task<UpdateInfo?> FetchAsync(string apiUrl)
     {

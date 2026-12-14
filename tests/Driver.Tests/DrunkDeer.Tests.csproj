@@ -19,9 +19,20 @@
 
   <!-- Pure WpfApp helpers compiled in by link, so tests don't reference the WPF exe. -->
   <ItemGroup>
+    <Compile Include="..\..\WpfApp\Components\KeyboardView\A75RtUiLimits.cs" Link="Linked\A75RtUiLimits.cs" />
+    <Compile Include="..\..\WpfApp\Profile\A75ProcessTriggers.cs" Link="Linked\A75ProcessTriggers.cs" />
+    <Compile Include="..\..\WpfApp\Profile\A75SwitchQueue.cs" Link="Linked\A75SwitchQueue.cs" />
+    <Compile Include="..\..\WpfApp\Profile\A75EditorState.cs" Link="Linked\A75EditorState.cs" />
     <Compile Include="..\..\WpfApp\UpdateIntegrity.cs" Link="Linked\UpdateIntegrity.cs" />
+    <Compile Include="..\..\WpfApp\ViewModels\KeyboardCanvasViewModel.cs" Link="Linked\KeyboardCanvasViewModel.cs" />
+    <Compile Include="..\..\WpfApp\Utilities\ObservableSet.cs" Link="Linked\ObservableSet.cs" />
     <Compile Include="..\..\WpfApp\AppVersion.cs" Link="Linked\AppVersion.cs" />
     <Compile Include="..\..\WpfApp\Profile\ProfileFileStore.cs" Link="Linked\ProfileFileStore.cs" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Update="A75RgbCaptureFixtures.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="A75PerformanceFixtures.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="A75AdvancedFixtures.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

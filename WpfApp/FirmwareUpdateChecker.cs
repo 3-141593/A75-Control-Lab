@@ -84,7 +84,7 @@ public static class FirmwareUpdateChecker
 
             if (DateTime.UtcNow - settings.LastFirmwareCheck >= CheckInterval)
             {
-                var fresh = await FetchAsync().ConfigureAwait(false);
+                Dictionary<string, string>? fresh = null; // lab: no firmware endpoint calls
                 if (fresh is not null)
                 {
                     cached = fresh;

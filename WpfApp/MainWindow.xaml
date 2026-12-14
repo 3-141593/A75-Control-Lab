@@ -7,7 +7,7 @@
         xmlns:local="clr-namespace:WpfApp.Components"
         xmlns:kbview="clr-namespace:WpfApp.Components.KeyboardView"
         mc:Ignorable="d"
-        Title="DrunkDeer Control"
+        Title="A75 Control Lab"
         Icon="/Resources/drunkdeer-control-logo.ico"
         MinHeight="640" MinWidth="1024"
         Height="1000" Width="1440"
@@ -194,13 +194,13 @@
             <!-- In-window overlay avoids WPF transparent-window Popup clipping -->
             <Grid Name="OptionsOverlay" Grid.Row="0" Grid.RowSpan="2"
                   Panel.ZIndex="200" Visibility="Collapsed">
-                <!-- Transparent backdrop — click outside to dismiss -->
-                <Rectangle Fill="Transparent" MouseLeftButtonDown="OptionsOverlay_Dismiss"/>
+                <!-- Dimmed backdrop — click outside to dismiss -->
+                <Rectangle Fill="#99000000" MouseLeftButtonDown="OptionsOverlay_Dismiss"/>
                 <!-- Settings panel anchored to top-right -->
                 <Border Background="{StaticResource DdBgGlass}"
                         BorderBrush="{StaticResource DdBorderMed}"
                         BorderThickness="1" CornerRadius="{StaticResource DdRadiusXl}"
-                        Padding="16,16,16,24" Width="320"
+                        Padding="16,16,16,24" Width="320" Visibility="Collapsed"
                         HorizontalAlignment="Right" VerticalAlignment="Top"
                         Margin="0,48,48,0"
                         Effect="{StaticResource DdShadow3}">
@@ -373,7 +373,15 @@
                                    Opacity="0.6"/>
                     </StackPanel>
                 </Border>
+                <Border Name="A75SettingsHost" Width="720" MaxHeight="570" Margin="24" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Background="{StaticResource DdBgGlass}" BorderBrush="{StaticResource DdBorderMed}" BorderThickness="1"
+                        CornerRadius="12" Padding="18" Effect="{StaticResource DdShadow3}"/>
             </Grid>
+            <Border Name="EditorBanner" Grid.Row="0" Grid.RowSpan="2" Panel.ZIndex="190" IsHitTestVisible="False"
+                    Visibility="Collapsed" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="220,62,0,0"
+                    Background="#24332E" BorderBrush="#75C7A3" BorderThickness="1" CornerRadius="8" Padding="18,10" MaxWidth="760">
+                <TextBlock Name="EditorBannerText" Foreground="#C7F3DF" FontSize="14" TextWrapping="Wrap"/>
+            </Border>
 
             <!-- ==================== CONTENT ==================== -->
             <Grid Grid.Row="1">
@@ -759,7 +767,8 @@
                                     Style="{StaticResource MaterialDesignToolButton}"
                                     Width="22" Height="22" Padding="0"
                                     Foreground="{StaticResource DdFg3}" Opacity="0.6"
-                                    Tag="Re-apply active profile"
+                                    Tag="Resynchronize saved profile"
+                                    AutomationProperties.Name="Apply saved profile or force resync"
                                     MouseEnter="HelpIcon_MouseEnter" MouseLeave="HelpIcon_MouseLeave">
                                 <materialDesign:PackIcon Kind="Refresh" Width="14" Height="14"/>
                             </Button>
@@ -913,6 +922,7 @@
                                     <TextBlock Name="DetailProfileSubtitle" Text=""
                                                FontSize="{StaticResource DdFsXs}"
                                                Foreground="{StaticResource DdFg3}" Margin="0,1,0,0"/>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
                                     <Border Name="DirectKeybindChip"
                                             CornerRadius="{StaticResource DdRadiusSm}"
                                             Background="Transparent"
@@ -937,6 +947,13 @@
                                                        VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Border>
+                                    <materialDesign:PackIcon Kind="HelpCircleOutline" Width="16" Height="16"
+                                                             VerticalAlignment="Center" Margin="8,6,0,0"
+                                                             Foreground="{StaticResource DdFg3}" Cursor="Help"
+                                                             Tag="Click the Hotkey chip, then press Ctrl, Alt or Shift with a key. Escape clears the shortcut; clicking the chip again cancels recording. Fn is a firmware layer key, not a Windows modifier."
+                                                             MouseEnter="HelpIcon_MouseEnter" MouseLeave="HelpIcon_MouseLeave"
+                                                             AutomationProperties.Name="Profile hotkey help"/>
+                                    </StackPanel>
                                 </StackPanel>
 
                                 <!-- Right cluster: Activate, then compact chip
@@ -987,7 +1004,7 @@
                                 Padding="20,12,20,4">
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
                                 <Button x:Name="TopTabKeyboardBtn"
-                                        Content="Keyboard"
+                                        Content="Performance"
                                         Click="OnTopTabKeyboardClicked"
                                         Padding="12,2"
                                         Margin="0,0,6,0"
@@ -1000,6 +1017,19 @@
                                         BorderThickness="1"
                                         Cursor="Hand"
                                         AutomationProperties.Name="Show keyboard editor"/>
+                                <Button x:Name="TopTabRemapBtn"
+                                        Content="Remap"
+                                        Click="OnTopTabRemapClicked"
+                                        Padding="12,2" Margin="0,0,6,0"
+                                        FontFamily="{StaticResource DdFontSans}"
+                                        FontSize="11"
+                                        FontWeight="Medium"
+                                        Foreground="{StaticResource DdFg2}"
+                                        Background="Transparent"
+                                        BorderBrush="{StaticResource DdBorderThin}"
+                                        BorderThickness="1"
+                                        Cursor="Hand"
+                                        AutomationProperties.Name="Show offline remap editor"/>
                                 <Button x:Name="TopTabLightingBtn"
                                         Content="Lighting"
                                         Click="OnTopTabLightingClicked"
@@ -1012,7 +1042,7 @@
                                         BorderBrush="{StaticResource DdBorderThin}"
                                         BorderThickness="1"
                                         Cursor="Hand"
-                                        AutomationProperties.Name="Show RGB lighting editor"/>
+                                        AutomationProperties.Name="Show offline lighting editor"/>
                             </StackPanel>
                         </Border>
 

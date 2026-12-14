@@ -2,7 +2,7 @@
   "profiles": {
     "WpfApp": {
       "commandName": "Project",
-      "commandLineArgs": "--console\r\n--start-minimizeda"
+      "commandLineArgs": ""
     }
   }
 }

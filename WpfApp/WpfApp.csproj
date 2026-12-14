@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -12,12 +12,12 @@
     <ApplicationIcon>Resources\drunkdeer-control-logo.ico</ApplicationIcon>
     <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
     <PublishSingleFile>true</PublishSingleFile>
-    <AssemblyName>DrunkDeer Control</AssemblyName>
-    <Product>DrunkDeer Control</Product>
+    <AssemblyName>A75 Control Lab</AssemblyName>
+    <Product>A75 Control Lab</Product>
     <Description>Profile manager for DrunkDeer mechanical keyboards</Description>
-    <Version>2.8.0</Version>
-    <FileVersion>2.8.0.0</FileVersion>
-    <AssemblyVersion>2.8.0.0</AssemblyVersion>
+    <Version>1.0.0-rc.8</Version>
+    <FileVersion>1.0.0.0</FileVersion>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
   </PropertyGroup>
 
   <ItemGroup>
@@ -37,6 +37,7 @@
     <Content Include="Resources\anticlockwise-downwards-and-upwards-open-circle-arrows_1f504.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <EmbeddedResource Include="Resources\Sounds\Confirmation.wav" LogicalName="A75.Confirmation.wav" />
     <Resource Include="Resources\drunkdeer-control-logo.ico" />
     <Resource Include="Resources\drunkdeer-control-logo.png" />
     <Resource Include="Resources\Presets\FPS.json" />
@@ -54,6 +55,8 @@
     <PackageReference Include="DK.WshRuntime" Version="4.1.3.201115164" />
     <!-- Pins the transitive Newtonsoft.Json from DK.WshRuntime/DK.Standard (12.0.3, GHSA-5crp-9r3c-p9vr). -->
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="NAudio.Vorbis" Version="1.5.0" />
     <PackageReference Include="MaterialDesignThemes" Version="5.4.0" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.14" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />

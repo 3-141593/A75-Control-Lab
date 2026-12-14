@@ -1,16 +1,15 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-  Prepares a DrunkDeer Control release: version bump, publish, rename, SHA-256.
+  Prepares a A75 Control Lab release: version bump, publish, rename, SHA-256.
 
 .DESCRIPTION
   Replaces the manual steps in Claude.md "Cut a Release":
     1. Bumps <Version>/<FileVersion>/<AssemblyVersion> in WpfApp/WpfApp.csproj.
     2. Runs the test suite (skip with -SkipTests).
     3. Publishes the self-contained single-file exe.
-    4. Copies it to dist/vX.Y.Z/DrunkDeer-Control.exe (the asset name the
-       in-app updater expects; do not change it).
-    5. Writes DrunkDeer-Control.exe.sha256 next to it.
+    4. Copies it to dist/vX.Y.Z/A75 Control Lab.exe (fork release asset; automatic updates are disabled).
+    5. Writes A75 Control Lab.exe.sha256 next to it.
 
   It never commits, tags, pushes or creates a GitHub release. It prints the
   commands for those steps so a person runs them deliberately.
@@ -40,9 +39,9 @@ $numeric = ($Version -split '-')[0]           # 2.6.0-beta.1 -> 2.6.0
 $fourPart = "$numeric.0"
 $tag = "v$Version"
 $dist = Join-Path $repo "dist/$tag"
-$assetName = 'DrunkDeer-Control.exe'
+$assetName = 'A75 Control Lab.exe'
 
-Write-Host "== DrunkDeer Control release prep: $tag" -ForegroundColor Cyan
+Write-Host "== A75 Control Lab release prep: $tag" -ForegroundColor Cyan
 
 # --- 1. Version bump ---------------------------------------------------------
 if (-not $SkipBump) {
@@ -77,7 +76,7 @@ Write-Host "== dotnet publish -> $publishDir" -ForegroundColor Cyan
 dotnet publish $csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o $publishDir
 if ($LASTEXITCODE -ne 0) { throw "Publish failed." }
 
-$built = Get-ChildItem $publishDir -Filter '*.exe' | Where-Object { $_.Name -like 'DrunkDeer*Control.exe' } | Select-Object -First 1
+$built = Get-ChildItem $publishDir -Filter '*.exe' | Where-Object { $_.Name -like 'A75 Control Lab.exe' } | Select-Object -First 1
 if (-not $built) { throw "Published exe not found in $publishDir" }
 
 # --- 4. Rename to the asset name the updater downloads -----------------------

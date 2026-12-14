@@ -6,12 +6,11 @@
              xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
              mc:Ignorable="d"
              d:DesignWidth="360" d:DesignHeight="520"
-             Width="360">
+             HorizontalAlignment="Stretch">
     <Border Background="{DynamicResource DdSurface2}"
             BorderBrush="{DynamicResource DdBorderThin}"
-            BorderThickness="1,0,0,0">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Style="{StaticResource DdThinScrollViewer}">
-            <StackPanel Margin="24,28">
+            BorderThickness="1" CornerRadius="{DynamicResource DdRadiusLg}">
+        <StackPanel Margin="20,18" MaxWidth="840">
 
                 <!-- Header row with close button -->
                 <Grid>
@@ -61,7 +60,7 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="Trigger point (shared)"
+                    <TextBlock x:Name="ApHeading" Text="Trigger point (shared)"
                                FontFamily="{DynamicResource DdFontSans}"
                                FontSize="12"
                                FontWeight="Medium"
@@ -74,13 +73,13 @@
                                Foreground="{DynamicResource DdFg1}"
                                Text="2.0 mm"/>
                 </Grid>
-                <Slider x:Name="ApSlider"
+                <Slider IsMoveToPointEnabled="True" x:Name="ApSlider"
                         Margin="0,8,0,0"
                         Minimum="0.2" Maximum="2.0"
-                        SmallChange="0.05" LargeChange="0.25"
+                        SmallChange="0.1" LargeChange="0.5"
                         TickFrequency="0.1"
                         TickPlacement="BottomRight"
-                        IsSnapToTickEnabled="False"
+                        IsSnapToTickEnabled="True"
                         AutomationProperties.Name="Pair trigger point in millimetres"
                         ValueChanged="ApSlider_ValueChanged"/>
                 <Grid Margin="0,6,0,0">
@@ -124,12 +123,12 @@
                                Foreground="{DynamicResource DdFg1}"
                                Text="0.0 mm"/>
                 </Grid>
-                <Slider x:Name="DsSlider"
+                <Slider IsMoveToPointEnabled="True" x:Name="DsSlider"
                         Margin="0,8,0,0"
                         Minimum="0.0" Maximum="2.0"
                         SmallChange="0.1" LargeChange="0.5"
                         TickFrequency="0.1"
-                        TickPlacement="BottomRight"
+                        TickPlacement="BottomRight" IsSnapToTickEnabled="True"
                         AutomationProperties.Name="DownStroke sensitivity for press key"
                         ValueChanged="DsSlider_ValueChanged"/>
 
@@ -160,12 +159,12 @@
                                Foreground="{DynamicResource DdFg1}"
                                Text="0.0 mm"/>
                 </Grid>
-                <Slider x:Name="UsSlider"
+                <Slider IsMoveToPointEnabled="True" x:Name="UsSlider"
                         Margin="0,8,0,0"
                         Minimum="0.0" Maximum="2.0"
                         SmallChange="0.1" LargeChange="0.5"
                         TickFrequency="0.1"
-                        TickPlacement="BottomRight"
+                        TickPlacement="BottomRight" IsSnapToTickEnabled="True"
                         AutomationProperties.Name="UpStroke sensitivity for release key"
                         ValueChanged="UsSlider_ValueChanged"/>
 
@@ -174,8 +173,7 @@
                            FontSize="10"
                            Foreground="{DynamicResource DdFg3}"
                            TextWrapping="Wrap"
-                           Text="Changes apply live. Use Sync to Keyboard on the canvas to push to firmware."/>
+                           Text="Changes are local only. Use Save to local profile below to confirm them. No USB reports are sent."/>
             </StackPanel>
-        </ScrollViewer>
     </Border>
 </UserControl>

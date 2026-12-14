@@ -38,8 +38,20 @@ public partial class ActuationDrawer : UserControl
     private const double DefaultRtDs = 0.5;
     private const double DefaultRtUs = 0.5;
 
-    private bool _suppressEvents; // guard against feedback loops when programmatically setting values
+    private bool _suppressEvents = true; // suppress XAML initialization and programmatic updates
+    private bool _drawerReady;
     private bool _hasSelection;
+    private bool _globalOnly;
+    private bool _globalRtEnabled;
+    internal void SetGlobalRtEnabled(bool enabled)
+    {
+        _globalRtEnabled = enabled;
+        if(!_globalOnly || !_drawerReady)return;
+        DsPanel.Visibility=UsPanel.Visibility=enabled?Visibility.Visible:Visibility.Collapsed;
+        RtOffHint.Visibility=enabled?Visibility.Collapsed:Visibility.Visible;
+    }
+    internal void UseGlobalRapidTrigger() { _globalOnly = true; RtToggleRow.Visibility = Visibility.Collapsed; }
+    private double _dsRangeMax = 2.0;
 
     // Remap capture state. We absorb the Remap tab's flow into this drawer:
     // clicking the code pill enters capture mode; the next key press becomes
@@ -57,35 +69,31 @@ public partial class ActuationDrawer : UserControl
         // "Mixed" label on DS/US, not by tri-state — tri-state's silent
         // null transition (Indeterminate event isn't wired) was confusing.
         RtToggle.IsThreeState = false;
+        _drawerReady = true;
+        _suppressEvents = false;
     }
 
-    /// <summary>
-    /// Adjusts the AP / DS / US slider ranges to match the connected
-    /// firmware's wire dialect. Called by the parent
-    /// (KeyboardPerformanceView) whenever capabilities resolve. Defaults
-    /// to OldHighPrec ranges (the conservative A75 Pro ceiling).
-    ///
-    /// Per the JS bundle the matrix is:
-    ///   Legacy      (G65/G60 family):   AP 0.2–3.3 mm, DS/US 0.1–3.1 mm (0.1 mm step)
-    ///   OldHighPrec (A75 Pro / Kun):    AP 0.2–2.0 mm, DS/US 0.01–2.0 mm (0.01 mm step)
-    ///   NewHighPrec (A75 Ultra/Master): AP 0.2–3.3 mm, DS/US 0.01–2.0 mm (0.01 mm step)
-    ///
-    /// The Kun-switch RT precision (0.01 mm) is a 2026-05-26 fix —
-    /// previously the DS/US slider min was hardcoded at 0.1 mm in XAML,
-    /// which capped Kun firmware users at 10x coarser RT thresholds than
-    /// the firmware actually supports.
-    /// </summary>
-    public void SetSliderRanges(double apMaxMm, double dsUsMaxMm, double dsUsMinMm = 0.01)
+    // The original A75 wire format retains hundredth-mm precision, but the
+    // editing UI deliberately uses tenths. Do not rewrite an existing profile
+    // merely because the selected values are being displayed.
+    public void SetSliderRanges(double apMaxMm, double dsUsMaxMm, double dsUsMinMm = 0.1)
     {
-        ApSlider.Maximum = apMaxMm;
-        DsSlider.Maximum = dsUsMaxMm;
-        UsSlider.Maximum = dsUsMaxMm;
-        DsSlider.Minimum = dsUsMinMm;
-        UsSlider.Minimum = dsUsMinMm;
-        // Keyboard arrow-key SmallChange should match the slider's
-        // resolution so users on Kun precision can nudge by 0.01 mm.
-        DsSlider.SmallChange = dsUsMinMm;
-        UsSlider.SmallChange = dsUsMinMm;
+        var wasSuppressed = _suppressEvents;
+        _suppressEvents = true;
+        try
+        {
+            ApSlider.Maximum = apMaxMm;
+            _dsRangeMax = dsUsMaxMm;
+            DsSlider.Maximum = dsUsMaxMm;
+            UsSlider.Maximum = dsUsMaxMm;
+            DsSlider.Minimum = Math.Max(0.1, dsUsMinMm);
+            UsSlider.Minimum = Math.Max(0.1, dsUsMinMm);
+            DsSlider.SmallChange = UsSlider.SmallChange = 0.1;
+            DsSlider.TickFrequency = UsSlider.TickFrequency = 0.1;
+            DsSlider.IsSnapToTickEnabled = UsSlider.IsSnapToTickEnabled = true;
+            UpdateDownstrokeLimit();
+        }
+        finally { _suppressEvents = wasSuppressed; }
     }
 
     /// <summary>Fired whenever any slider or RT-toggle changes the values.
@@ -100,8 +108,16 @@ public partial class ActuationDrawer : UserControl
     /// <summary>Tells the drawer about the currently-selected slot's remap
     /// state so the pill can render "w → 3" + restore button. Pass
     /// `selectedCode` = null when the selection is mixed (multi-select).</summary>
+    private bool _legacyRemapDisabled;
+    internal void DisableLegacyRemap()
+    {
+        _legacyRemapDisabled=true;EndCapture();CodePill.Cursor=null;CodePill.ToolTip="Use the Remap tab to change key assignments.";
+        RestoreButton.Visibility=Visibility.Collapsed;
+        RemapHint.Visibility=Visibility.Collapsed;ExtraKeysPanel.Visibility=Visibility.Collapsed;
+    }
     public void SetBinding(string? selectedCode, string defaultLabel, byte remappedHidUsage, string? remappedLabel)
     {
+        if(_legacyRemapDisabled)return;
         _singleSelect = selectedCode != null;
         _selectedCode = selectedCode;
         _defaultLabel = defaultLabel;
@@ -211,7 +227,7 @@ public partial class ActuationDrawer : UserControl
 
     private void CodePill_Click(object sender, RoutedEventArgs e)
     {
-        if (!_singleSelect) return;
+        if (_legacyRemapDisabled || !_singleSelect) return;
         if (_capturing) EndCapture();
         else BeginCapture();
     }
@@ -269,8 +285,8 @@ public partial class ActuationDrawer : UserControl
             EditPanel.Visibility = Visibility.Visible;
 
             // AP slider
-            ApSlider.Value = Clamp(ap ?? DefaultAp, ApSlider.Minimum, ApSlider.Maximum);
-            ApValue.Text = ap is null ? "Mixed" : $"{ap.Value:0.0#} mm";
+            ApSlider.Value = DisplayValue(ap ?? DefaultAp, ApSlider);
+            ApValue.Text = ap is null ? "Mixed" : $"{ap.Value:0.0} mm";
             UpdateNoiseFloorWarning(ApSlider.Value);
 
             // RT toggle state: on if both ds and us are uniformly > 0, off if
@@ -279,7 +295,7 @@ public partial class ActuationDrawer : UserControl
             // all" — matches user expectation) but show "Mixed" on DS/US so
             // the difference is visible.
             bool mixed = ds is null || us is null;
-            bool rtOn = !mixed && ((ds!.Value > 0.0) || (us!.Value > 0.0));
+            bool rtOn = _globalOnly ? _globalRtEnabled : !mixed && ((ds!.Value > 0.0) || (us!.Value > 0.0));
             RtToggle.IsChecked = rtOn;
 
             // When the selection is mixed we collapse DS/US so the user
@@ -290,10 +306,17 @@ public partial class ActuationDrawer : UserControl
             UsPanel.Visibility = rtOn ? Visibility.Visible : Visibility.Collapsed;
             RtOffHint.Visibility = rtOn ? Visibility.Collapsed : Visibility.Visible;
 
-            DsSlider.Value = Clamp(ds ?? DefaultRtDs, DsSlider.Minimum, DsSlider.Maximum);
-            UsSlider.Value = Clamp(us ?? DefaultRtUs, UsSlider.Minimum, UsSlider.Maximum);
-            DsValue.Text = ds is null ? "Mixed" : $"{ds.Value:0.0#} mm";
-            UsValue.Text = us is null ? "Mixed" : $"{us.Value:0.0#} mm";
+            UpdateDownstrokeLimit();
+            if (ap is null && ApSlider.Maximum <= 2.0)
+                DsLimitHint.Text = "Mixed actuation points. Set a common actuation point first. Actuation point + downstroke sensitivity must not exceed 2.0 mm.";
+            DsSlider.Value = DisplayValue(ds ?? DefaultRtDs, DsSlider);
+            UsSlider.Value = DisplayValue(us ?? DefaultRtUs, UsSlider);
+            DsValue.Text = ds is null ? "Mixed" : ds.Value == .01 && _globalOnly ? "0.01 mm" : $"{ds.Value:0.0} mm";
+            DsValue.ToolTip = LegacyHint(ds, DsSlider);
+            if (ds is double stored && stored > DsSlider.Maximum + 0.0001)
+                DsValue.ToolTip = "Saved value exceeds the current limit. Editing these keys will use the allowed slider range.";
+            UsValue.Text = us is null ? "Mixed" : $"{UsSlider.Value:0.0} mm";
+            UsValue.ToolTip = LegacyHint(us, UsSlider);
         }
         finally
         {
@@ -311,10 +334,10 @@ public partial class ActuationDrawer : UserControl
         {
             DeadZonePanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
             if (!visible) return;
-            TopDzSlider.Value = Clamp(top ?? 0, TopDzSlider.Minimum, TopDzSlider.Maximum);
-            BottomDzSlider.Value = Clamp(bottom ?? 0, BottomDzSlider.Minimum, BottomDzSlider.Maximum);
-            TopDzValue.Text = top is null ? "Not set" : $"{top.Value:0.00} mm";
-            BottomDzValue.Text = bottom is null ? "Not set" : $"{bottom.Value:0.00} mm";
+            TopDzSlider.Value = DisplayValue(top ?? 0, TopDzSlider);
+            BottomDzSlider.Value = DisplayValue(bottom ?? 0, BottomDzSlider);
+            TopDzValue.Text = top is null ? "Not set" : $"{TopDzSlider.Value:0.0} mm";
+            BottomDzValue.Text = bottom is null ? "Not set" : $"{BottomDzSlider.Value:0.0} mm";
         }
         finally
         {
@@ -329,16 +352,16 @@ public partial class ActuationDrawer : UserControl
     private void TopDzSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_suppressEvents) return;
-        var v = Math.Round(TopDzSlider.Value, 2);
-        TopDzValue.Text = $"{v:0.00} mm";
+        var v = Math.Round(TopDzSlider.Value, 1);
+        TopDzValue.Text = $"{v:0.0} mm";
         DeadZoneChanged?.Invoke(this, new DeadZoneChangedEventArgs(v, null));
     }
 
     private void BottomDzSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_suppressEvents) return;
-        var v = Math.Round(BottomDzSlider.Value, 2);
-        BottomDzValue.Text = $"{v:0.00} mm";
+        var v = Math.Round(BottomDzSlider.Value, 1);
+        BottomDzValue.Text = $"{v:0.0} mm";
         DeadZoneChanged?.Invoke(this, new DeadZoneChangedEventArgs(null, v));
     }
 
@@ -352,10 +375,15 @@ public partial class ActuationDrawer : UserControl
 
     private void ApSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_suppressEvents) return;
-        ApValue.Text = $"{ApSlider.Value:0.0#} mm";
+        if (!_drawerReady || _suppressEvents) return;
+        ApValue.Text = $"{ApSlider.Value:0.0} mm";
         UpdateNoiseFloorWarning(ApSlider.Value);
-        Emit();
+        if (_drawerReady)
+        {
+            UpdateDownstrokeLimit();
+            DsValue.Text = _globalOnly && ApSlider.Value >= 2.0 ? "0.01 mm" : $"{DsSlider.Value:0.0} mm";
+        }
+        Emit("ap");
     }
 
     // Hall-effect sensor rest drift sits around 0.1-0.3 mm depending on the
@@ -372,18 +400,41 @@ public partial class ActuationDrawer : UserControl
             : Visibility.Collapsed;
     }
 
+    private void UpdateDownstrokeLimit()
+    {
+        if (!_drawerReady || DsLimitHint is null || DsSlider is null || DsValue is null || ApSlider is null) return;
+        bool wasSuppressed = _suppressEvents;
+        _suppressEvents = true;
+        try
+        {
+            // Only constrain the old high-precision / original-A75 UI.
+            bool original = ApSlider.Maximum <= 2.0;
+            double remaining = original ? A75RtUiLimits.DownstrokeMax(ApSlider.Value) : _dsRangeMax;
+            bool available = remaining >= DsSlider.Minimum;
+            DsSlider.Maximum = Math.Max(DsSlider.Minimum, remaining);
+            DsSlider.IsEnabled = DsValue.IsEnabled = available;
+            DsLimitHint.Text = !original ? "" : available
+                ? $"Actuation point + downstroke sensitivity must not exceed 2.0 mm. Maximum downstroke: {remaining:0.0} mm. Lower actuation to allow a larger downstroke."
+                : "Actuation point + downstroke sensitivity must not exceed 2.0 mm. At 2.0 mm the official driver uses a 0.01 mm firmware minimum. That value is stored when you edit; it is not RT OFF. Lower actuation for adjustable 0.1 mm steps.";
+            DsLimitHint.Visibility = original ? Visibility.Visible : Visibility.Collapsed;
+        }
+        finally { _suppressEvents = wasSuppressed; }
+    }
+
     private void DsSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_suppressEvents) return;
-        DsValue.Text = $"{DsSlider.Value:0.0#} mm";
-        Emit();
+        DsValue.Text = $"{DsSlider.Value:0.0} mm";
+        DsValue.ToolTip = LegacyHint(null, DsSlider);
+        Emit("ds");
     }
 
     private void UsSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_suppressEvents) return;
-        UsValue.Text = $"{UsSlider.Value:0.0#} mm";
-        Emit();
+        UsValue.Text = $"{UsSlider.Value:0.0} mm";
+        UsValue.ToolTip = LegacyHint(null, UsSlider);
+        Emit("us");
     }
 
     // ---- Typed values -------------------------------------------------------
@@ -431,13 +482,14 @@ public partial class ActuationDrawer : UserControl
 
     private void CommitTypedValue(TextBox box)
     {
+        if (_suppressEvents || !_hasSelection || (_globalOnly && !_globalRtEnabled && !ReferenceEquals(box,ApValue))) return;
         var slider = SliderFor(box);
         if (slider is null) return;
         var raw = box.Text.Replace("mm", "").Trim().Replace(',', '.');
         if (double.TryParse(raw, System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out var mm))
+                System.Globalization.CultureInfo.InvariantCulture, out var mm) && double.IsFinite(mm))
         {
-            mm = Math.Round(Clamp(mm, slider.Minimum, slider.Maximum), 2);
+            mm = Math.Round(Clamp(mm, slider.Minimum, slider.Maximum), 1, MidpointRounding.AwayFromZero);
             if (Math.Abs(slider.Value - mm) > 0.0001)
             {
                 slider.Value = mm;   // ValueChanged updates the text and emits
@@ -450,12 +502,12 @@ public partial class ActuationDrawer : UserControl
     private void RestoreValueText(TextBox box)
     {
         var slider = SliderFor(box);
-        if (slider is not null) box.Text = $"{slider.Value:0.0#} mm";
+        if (slider is not null) box.Text = $"{slider.Value:0.0} mm";
     }
 
     private void RtToggle_Changed(object sender, RoutedEventArgs e)
     {
-        if (_suppressEvents) return;
+        if (_suppressEvents || _globalOnly) return;
         // Binary toggle: IsChecked is true or false. (Tri-state was removed
         // because its silent null transition didn't fire Checked/Unchecked.)
         var on = (sender as ToggleButton)?.IsChecked == true;
@@ -476,12 +528,12 @@ public partial class ActuationDrawer : UserControl
                 if (DsSlider.Value <= DsSlider.Minimum)
                 {
                     DsSlider.Value = DefaultRtDs;
-                    DsValue.Text = $"{DsSlider.Value:0.0#} mm";
+                    DsValue.Text = $"{DsSlider.Value:0.0} mm";
                 }
                 if (UsSlider.Value <= UsSlider.Minimum)
                 {
                     UsSlider.Value = DefaultRtUs;
-                    UsValue.Text = $"{UsSlider.Value:0.0#} mm";
+                    UsValue.Text = $"{UsSlider.Value:0.0} mm";
                 }
             }
         }
@@ -499,12 +551,14 @@ public partial class ActuationDrawer : UserControl
         try
         {
             ApSlider.Value = DefaultAp;
-            ApValue.Text = $"{ApSlider.Value:0.0#} mm";
+            UpdateDownstrokeLimit();
+            ApValue.Text = $"{ApSlider.Value:0.0} mm";
             UpdateNoiseFloorWarning(ApSlider.Value);
-            RtToggle.IsChecked = false;
-            DsPanel.Visibility = Visibility.Collapsed;
-            UsPanel.Visibility = Visibility.Collapsed;
-            RtOffHint.Visibility = Visibility.Visible;
+            RtToggle.IsChecked = _globalOnly && _globalRtEnabled;
+            DsPanel.Visibility = _globalOnly && _globalRtEnabled ? Visibility.Visible : Visibility.Collapsed;
+            UsPanel.Visibility = _globalOnly && _globalRtEnabled ? Visibility.Visible : Visibility.Collapsed;
+            RtOffHint.Visibility = _globalOnly && _globalRtEnabled ? Visibility.Collapsed : Visibility.Visible;
+            if (_globalOnly) { DsSlider.Value = DsSlider.Minimum; UsSlider.Value = DefaultRtUs; DsValue.Text = "0.01 mm"; UsValue.Text = "0.5 mm"; }
         }
         finally
         {
@@ -513,21 +567,44 @@ public partial class ActuationDrawer : UserControl
         Emit();
     }
 
-    private void Emit()
+    private void Emit(string field = "all")
     {
         if (!_hasSelection) return;
-        var rtOn = RtToggle.IsChecked == true;
-        var ds = rtOn ? DsSlider.Value : 0.0;
-        var us = rtOn ? UsSlider.Value : 0.0;
-        ActuationChanged?.Invoke(this, new ActuationChangedEventArgs(ApSlider.Value, ds, us));
+        var rtOn = _globalOnly ? _globalRtEnabled : RtToggle.IsChecked == true;
+        var ds = rtOn ? (ApSlider.Maximum<=2.0 && ApSlider.Value>=2.0 ? 0.01 : Math.Round(DsSlider.Value,1,MidpointRounding.AwayFromZero)) : 0.0;
+        var us = rtOn ? Math.Round(UsSlider.Value,1,MidpointRounding.AwayFromZero) : 0.0;
+        ActuationChanged?.Invoke(this, new ActuationChangedEventArgs(Math.Round(ApSlider.Value, 1, MidpointRounding.AwayFromZero), ds, us, _globalOnly ? field : "all"));
     }
+
+    internal void RefreshGlobalSensitivities(double? ds,double? us)
+    {
+        if(!_globalOnly || !_globalRtEnabled || !_drawerReady)return;
+        bool old=_suppressEvents;_suppressEvents=true;
+        try
+        {
+            DsSlider.Value=DisplayValue(ds??DefaultRtDs,DsSlider);
+            UsSlider.Value=DisplayValue(us??DefaultRtUs,UsSlider);
+            DsValue.Text=ds is null?"Mixed":ds.Value==.01?"0.01 mm":$"{DsSlider.Value:0.0} mm";
+            UsValue.Text=us is null?"Mixed":$"{UsSlider.Value:0.0} mm";
+        }
+        finally{_suppressEvents=old;}
+    }
+
+    private static double DisplayValue(double value, Slider slider) =>
+        Clamp(Math.Round(value, 1, MidpointRounding.AwayFromZero), slider.Minimum, slider.Maximum);
+
+    private static string LegacyHint(double? stored, Slider slider) =>
+        stored is double v && v > 0 && Math.Abs(v - slider.Value) > 0.001
+            ? $"Previously saved: {v:0.00} mm. Display rounded; editing these keys uses 0.1 mm steps."
+            : "Click to type a value in mm, then press Enter. Steps: 0.1 mm.";
 
     private static double Clamp(double v, double min, double max) =>
         v < min ? min : v > max ? max : v;
 }
 
-public sealed class ActuationChangedEventArgs(double ap, double ds, double us) : EventArgs
+public sealed class ActuationChangedEventArgs(double ap, double ds, double us, string field = "all") : EventArgs
 {
+    public string Field { get; } = field;
     public double Ap { get; } = ap;
     public double Ds { get; } = ds;
     public double Us { get; } = us;

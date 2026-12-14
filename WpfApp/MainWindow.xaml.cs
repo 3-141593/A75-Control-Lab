@@ -1,5 +1,4 @@
 using Driver;
-using System.Collections.Specialized;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -20,12 +19,13 @@ namespace WpfApp
     public partial class MainWindow : Window
     {
         public static bool ShouldStartMinimized { get; set; } = false;
-        private readonly Dictionary<ProfileItem, KeyHandler> directHandlers = [];
+        private readonly Dictionary<ProfileItem, KeyHandler> directHandlers = new(ReferenceEqualityComparer.Instance);
         private readonly ProfileManager ProfileManager;
         private readonly WinEventHook WinEventHook;
         private readonly KeyboardManager KeyboardManager;
         private ProcessSelector? processSelectorWindow;
         private ProfileItem? selectedProfile;
+        private ProfileItem? detailsProfile;
         private bool suppressToggleEvents;
         private bool isRecordingDirectKeybind = false;
         // Re-entrancy guard for OnProfileSelectionChanged. When the user
@@ -57,6 +57,9 @@ namespace WpfApp
             KeyboardManager = keyboardManager;
             _webHidTransport = webHidTransport;
             InitializeComponent();
+            editorBannerTimer.Tick += (_,_)=>{editorBannerTimer.Stop();EditorBanner.Visibility=Visibility.Collapsed;};
+            try { if (!settings.A75Rc3DurationMigrated) { if(settings.A75NotificationDurationMs==3500)settings.A75NotificationDurationMs=2500;settings.A75Rc3DurationMigrated=true;settings.Save(); } } catch(Exception ex){DebugLogger.Log("Notification preference migration: "+ex.Message);}
+            Deactivated += (_,_)=>EndDirectRecording();
             SizeChanged += (_, e) => ApplyUiScale(e.NewSize);
 
             // Build/instance fingerprint — confirms which binary is actually running.
@@ -93,7 +96,22 @@ namespace WpfApp
         public void ShutdownApp(string reason)
         {
             if (_shuttingDown) return;
+            if(reason=="tray Exit")
+            {
+                var pending=_a75Editors.Where(x=>x.Value.HasUnsavedChanges && ProfileManager.Profiles.Any(p=>ReferenceEquals(p,x.Key))).ToArray();
+                if(pending.Length>0 || _globalLightingEditor?.HasUnsavedChanges==true)
+                {
+                    var choice=System.Windows.MessageBox.Show(this,"Save unsaved Remap / Lighting drafts to their local profiles before exiting?", "A75 Control Lab", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+                    if(choice==MessageBoxResult.Cancel)return;
+                    if(choice==MessageBoxResult.Yes)
+                    {
+                        try{foreach(var entry in pending)entry.Value.SaveLocalChanges();if(_globalLightingEditor?.HasUnsavedChanges==true)_globalLightingEditor.SaveLocalChanges();}
+                        catch(Exception ex){System.Windows.MessageBox.Show(this,ex.Message,"Unable to save draft");return;}
+                    }
+                }
+            }
             _shuttingDown = true;
+            _a75PresenceTimer?.Stop();
             _forceClose = true;
             DebugLogger.Log($"MainWindow.ShutdownApp: {reason}");
 
@@ -160,9 +178,10 @@ namespace WpfApp
 
             DiscoverProfiles();
 
-            StartupShortcutHelper.SelfHealStartupRegistration();
+            // Lab fork does not migrate upstream startup entries.
             StartOnWindowsStartupToggle.IsChecked = StartupShortcutHelper.StartupFileExists();
-            StartOnWindowsStartupToggle.Click += OnCheckChanged;
+            StartOnWindowsStartupToggle.IsEnabled = false; // hidden upstream panel; A75 settings owns startup
+            if (A75RgbTrial.Enabled && StartupShortcutHelper.StartupFileExists()) StartupShortcutHelper.SelfHealStartupRegistration();
             // A beta build records the opt-in, so moving on to a stable release
             // (which is newer than the beta) keeps the tester on the beta channel.
             // 2.7.2-beta.1/.2 only implied it, which dropped testers at 2.7.2.
@@ -173,14 +192,13 @@ namespace WpfApp
                 DebugLogger.Log("Beta updates: opted in (running a beta build)");
             }
             BetaUpdatesToggle.IsChecked = BetaChannel;
-            BetaUpdatesRow.Visibility = UpdateChecker.IsBetaBuild || settings.BetaUpdates == true
-                ? Visibility.Visible : Visibility.Collapsed;
+            BetaUpdatesRow.Visibility = Visibility.Collapsed; // Upstream updating is disabled for this fork.
 
             // Stamp the version footer immediately and kick off the update check.
             // The check runs on the thread pool with a 5s timeout and never throws;
             // ApplyUpdateInfo handles success/failure uniformly.
-            VersionFooter.Text = $"Version {UpdateChecker.CurrentLabel}";
-            SidebarVersionLabel.Text = $"v{UpdateChecker.CurrentLabel}";
+            VersionFooter.Text = A75RgbTrial.Enabled ? "A75 Control Lab v1.0 RC8" : "A75 Control Lab v1.0 RC8 (offline)";
+            SidebarVersionLabel.Text = A75RgbTrial.Enabled ? "v1.0 RC8" : "v1.0 RC8 offline";
             TriggerUpdateCheck();
 
             // The app usually lives in the tray for days: re-check periodically
@@ -211,6 +229,13 @@ namespace WpfApp
 
             KeyboardManager.ConnectedKeyboardChanged += OnConnectedKeyboardChanged;
             OnConnectedKeyboardChanged(KeyboardManager.KeyboardWithSpecs);
+            if(A75RgbTrial.Enabled)
+            {
+                _a75PresenceTimer=new DispatcherTimer { Interval=TimeSpan.FromSeconds(2) };
+                _a75PresenceTimer.Tick+=async (_,_)=>await RefreshA75PresenceAsync();
+                _a75PresenceTimer.Start();
+                _ = RefreshA75PresenceAsync();
+            }
 
             // Gen-2 OEM keyboards (VID 0x19F5) route through an embedded
             // WebView2 + WebHID — the Windows HID class driver silently
@@ -497,13 +522,9 @@ namespace WpfApp
 
         private void TriggerUpdateCheck()
         {
+            // Lab builds must never be replaced by the unmodified upstream driver.
             lastUpdateCheck = DateTime.Now;
-            bool betas = BetaChannel;
-            _ = Task.Run(async () =>
-            {
-                var info = await UpdateChecker.CheckAsync(betas).ConfigureAwait(false);
-                _ = Dispatcher.BeginInvoke(() => ApplyUpdateInfo(info));
-            });
+            SetUpdateState(UpdateUiState.Hidden);
         }
 
         private void ApplyUpdateInfo(UpdateInfo? info)
@@ -627,11 +648,7 @@ namespace WpfApp
         // after updating" bug, so that's the floor.
         private static readonly Version RollbackFloor = new(2, 6, 1);
 
-        private AppVersion? RollbackTarget()
-        {
-            if (AppVersion.TryParse(settings.PreviousVersion) is not { } prev) return null;
-            return prev < UpdateChecker.Current && prev.Core >= RollbackFloor ? prev : null;
-        }
+        private AppVersion? RollbackTarget() => null; // Lab updates are manual archives only.
 
         private void RefreshRollbackSection()
         {
@@ -1058,25 +1075,25 @@ namespace WpfApp
             }
         }
 
+        private readonly DispatcherTimer editorBannerTimer = new() { Interval=TimeSpan.FromSeconds(2.5) };
+        internal void ShowEditorBanner(string message, bool warning=false)
+        {
+            if (EditorBanner is null || _shuttingDown) return;
+            editorBannerTimer.Stop();
+            EditorBannerText.Text=(warning ? "⚠  " : "✓  ")+message;
+            EditorBanner.Background=new SolidColorBrush(warning?System.Windows.Media.Color.FromRgb(56,42,28):System.Windows.Media.Color.FromRgb(36,51,46));
+            EditorBanner.BorderBrush=new SolidColorBrush(warning?System.Windows.Media.Color.FromRgb(230,178,101):System.Windows.Media.Color.FromRgb(117,199,163));
+            EditorBannerText.Foreground=new SolidColorBrush(warning?System.Windows.Media.Color.FromRgb(255,222,174):System.Windows.Media.Color.FromRgb(199,243,223));
+            EditorBanner.Visibility=Visibility.Visible;
+            editorBannerTimer.Start();
+        }
+
         private void OptionsButton_Click(object sender, RoutedEventArgs e)
         {
-            var opening = OptionsOverlay.Visibility != Visibility.Visible;
-            OptionsOverlay.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
-
-            // Re-check for updates whenever the user opens Options. Debounced
-            // (UpdateCheckMinInterval) so we never hammer GitHub if they
-            // open and close repeatedly. Only fires when the banner is in a
-            // state that's safe to clobber — leave Downloading/Ready/Installing
-            // alone so we don't tear down an in-progress flow.
-            if (opening
-                && DateTime.Now - lastUpdateCheck > UpdateCheckMinInterval
-                && updateState is UpdateUiState.Hidden
-                                or UpdateUiState.Available
-                                or UpdateUiState.WriteProtected
-                                or UpdateUiState.Failed)
-            {
-                TriggerUpdateCheck();
-            }
+            EndDirectRecording();
+            if (OptionsOverlay.Visibility == Visibility.Visible) { OptionsOverlay.Visibility=Visibility.Collapsed; return; }
+            A75SettingsHost.Child=new A75SettingsPanel(settings,trayIcon,()=>OptionsOverlay.Visibility=Visibility.Collapsed);
+            OptionsOverlay.Visibility=Visibility.Visible;
         }
 
         private void OptionsOverlay_Dismiss(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -1167,7 +1184,7 @@ namespace WpfApp
             if (SyncOverlay.Visibility == Visibility.Visible) e.Handled = true;
         }
 
-        private async void OnProfileSelectionChanged(object sender, SelectionChangedEventArgs e)
+        private void OnProfileSelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_restoringSelectionAfterStay) return;
 
@@ -1178,11 +1195,7 @@ namespace WpfApp
             DebugLogger.Log($"OnProfileSelectionChanged: Added=[{addedName}] Removed=[{removedName}] ListBox.SelectedItem='{sel}' selectedProfile(before)='{prevField}'");
 
             // Cancel any in-progress keybind recording when the user switches profiles
-            if (isRecordingDirectKeybind)
-            {
-                isRecordingDirectKeybind = false;
-                UpdateDirectKeybindLabel();
-            }
+            EndDirectRecording();
 
             // Trust ListBox.SelectedItem, NOT e.AddedItems[0]. During a desync where
             // multiple containers have IsSelected=true, e.AddedItems can report an
@@ -1200,21 +1213,22 @@ namespace WpfApp
                 {
                     var fromProfile = ProfileManager.Profiles[ProfileManager.CurrentIndex];
                     if (!ReferenceEquals(fromProfile, item)
-                        && ProfileManager.HasUnsyncedChanges(fromProfile))
+                        && ProfileManager.HasActualUnsyncedChanges(fromProfile))
                     {
                         var choice = UnsyncedChangesDialog.Show(this, fromProfile.Name, item.Name);
                         switch (choice)
                         {
                             case UnsyncedChangesDialog.Result.PushAndSwitch:
-                                // Block on the push to the OLD profile before
-                                // SwitchTo touches the keyboard with the NEW
-                                // one — otherwise the new sync's seq increment
-                                // would supersede the old push mid-flight.
-                                await ProfileManager.PushCurrentProfileAsync().ConfigureAwait(true);
-                                break;
+                                try { ProfileManager.SavePerformanceLocal(fromProfile); break; }
+                                catch (Exception ex)
+                                {
+                                    System.Windows.MessageBox.Show(this, ex.Message, "Unable to save local profile");
+                                    goto case UnsyncedChangesDialog.Result.Stay;
+                                }
                             case UnsyncedChangesDialog.Result.DiscardAndSwitch:
-                                ProfileManager.DiscardChanges(fromProfile);
-                                break;
+                                if (ProfileManager.DiscardChanges(fromProfile)) break;
+                                System.Windows.MessageBox.Show(this, "Unable to restore the previous local profile.", "A75 Control Lab");
+                                goto case UnsyncedChangesDialog.Result.Stay;
                             case UnsyncedChangesDialog.Result.Stay:
                                 _restoringSelectionAfterStay = true;
                                 try
@@ -1260,7 +1274,7 @@ namespace WpfApp
                     || ProfileManager.CurrentIndex >= ProfileManager.Profiles.Count
                     || ProfileManager.Profiles[ProfileManager.CurrentIndex] != item)
                 {
-                    ProfileManager.SwitchTo(item);
+                    ProfileManager.MarkActive(item);
                 }
             }
             else
@@ -1299,16 +1313,47 @@ namespace WpfApp
             DefaultProfileToggle.IsChecked = selectedProfile.IsDefault;
             suppressToggleEvents = false;
 
-            ProfileNoteTextBox.Text = selectedProfile.Note;
             UpdateActivateButton();
             UpdateDirectKeybindLabel();
 
-            // Force refresh of triggers ItemsControl
+            // Details are pinned to the explicitly opened profile, not to the active editor.
+            if (detailsProfile is null) RefreshProcessDetails(selectedProfile);
+        }
+
+        private void RefreshProcessDetails(ProfileItem item)
+        {
             ProcessTriggersPanel.ItemsSource = null;
-            ProcessTriggersPanel.ItemsSource = selectedProfile.ProcessTriggers;
+            ProcessTriggersPanel.ItemsSource = A75ProcessTriggers.Unique(item.ProcessTriggers);
         }
 
         // ===== Connection Status =====
+        private DispatcherTimer? _a75PresenceTimer;
+        private bool _a75PresenceBusy;
+        private async Task RefreshA75PresenceAsync()
+        {
+            if(_a75PresenceBusy || _shuttingDown)return;
+            _a75PresenceBusy=true;
+            try
+            {
+                var presence=await Task.Run(A75Safety.ObservePresence);
+                if(_shuttingDown)return;
+                var (label,brush,badge)=presence switch
+                {
+                    A75Safety.Presence.Windows => ("A75 connected", "DdSuccess", "HID detected"),
+                    A75Safety.Presence.Mac => ("Possible A75 Mac mode", "DdWarn", "Fn2 + W"),
+                    A75Safety.Presence.Ambiguous => ("Multiple A75 interfaces", "DdWarn", "writes blocked"),
+                    A75Safety.Presence.Unrecognized => ("A75 interface unrecognized", "DdWarn", "writes blocked"),
+                    A75Safety.Presence.Error => ("USB detection unavailable", "DdWarn", "check diagnostics"),
+                    _ => ("No keyboard", "DdNeutral", "")
+                };
+                KeyboardStatusText.Text=label;
+                ConnectionDot.Fill=(SolidColorBrush)FindResource(brush);
+                TierBadge.Text=badge;
+                TierBadge.Visibility=badge.Length==0?Visibility.Collapsed:Visibility.Visible;
+            }
+            finally { _a75PresenceBusy=false; }
+        }
+
 
         private void OnConnectedKeyboardChanged(KeyboardWithSpecs? keyboardWithSpecs)
         {
@@ -1322,6 +1367,7 @@ namespace WpfApp
                 return;
             }
 
+            if(A75RgbTrial.Enabled){ _ = RefreshA75PresenceAsync(); return; }
             if (keyboardWithSpecs is { } kws)
             {
                 KeyboardStatusText.Text = $"{kws.Keyboard.GetFriendlyName()}  v{kws.Specs.FirmwareVersion}";
@@ -1374,13 +1420,8 @@ namespace WpfApp
         //     their firmware adds them to the allowlist.
         private void ApplyRgbCapability(Driver.FirmwareCapabilities? caps)
         {
-            bool show = caps is null || caps.SupportsRgb;
-            TopTabLightingBtn.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            if (!show && settings.ActiveTopTab == TopTab.Lighting)
-            {
-                ShowTopTab(TopTab.Keyboard);
-            }
-            _lightingView?.ApplyCapability(caps);
+            // The captured editor is offline and is always available.
+            TopTabLightingBtn.Visibility = Visibility.Visible;
         }
 
         // ===== Profile Lifecycle =====
@@ -1409,6 +1450,7 @@ namespace WpfApp
                     ProfileListBox.SelectedItem = item;
 
                 UpdateActivateButton();
+                RefreshEmbeddedEditor();
             });
         }
 
@@ -1425,6 +1467,7 @@ namespace WpfApp
             {
                 ProfileListBox.SelectedIndex = 0;
             }
+            Dispatcher.BeginInvoke(new Action(RefreshEmbeddedEditor));
         }
 
         private void DiscoverProfiles()
@@ -1467,7 +1510,7 @@ namespace WpfApp
         // hardware-confirmed yet. Flip to true after tester B confirms gen-2
         // RGB writes take effect on hardware. When false: tab strip is hidden
         // and the LightingView is never constructed.
-        internal const bool RgbLightingEnabled = true;
+        internal static readonly bool RgbLightingEnabled = false;
 
         private void OnTopTabKeyboardClicked(object sender, System.Windows.RoutedEventArgs e)
         {
@@ -1475,34 +1518,102 @@ namespace WpfApp
             ShowTopTab(TopTab.Keyboard);
         }
 
-        private void OnTopTabLightingClicked(object sender, System.Windows.RoutedEventArgs e)
+        private readonly Dictionary<ProfileItem, A75ProtocolPreview> _a75Editors = new(System.Collections.Generic.ReferenceEqualityComparer.Instance);
+        private A75ProtocolPreview? _visibleA75Editor;
+        private A75ProtocolPreview? _globalLightingEditor;
+        private void SetA75LightingScope(bool global)
         {
-            DebugLogger.Log("OnTopTabLightingClicked");
+            if(settings.A75GlobalLighting==global)return;
+            if(global && settings.A75GlobalLightingDraft is null)
+            {
+                var initial=ProfileManager.Profiles[ProfileManager.CurrentIndex].A75Draft?.Copy()??new A75Draft();
+                initial.Remaps.Clear();settings.A75GlobalLightingDraft=initial;
+            }
+            settings.A75GlobalLighting=global;settings.Save();
             ShowTopTab(TopTab.Lighting);
         }
+        private void OnTopTabRemapClicked(object sender, RoutedEventArgs e) => ShowTopTab(TopTab.Remap);
+        private void OnTopTabLightingClicked(object sender, RoutedEventArgs e) => ShowTopTab(TopTab.Lighting);
 
         private void ShowTopTab(TopTab tab)
         {
-            DebugLogger.Log($"ShowTopTab({tab}) kbdView={(_keyboardView is null ? "null" : "ok")} lightingView={(_lightingView is null ? "null" : "ok")}");
-            if (_keyboardView is null || _lightingView is null) return;
-            bool lighting = tab == TopTab.Lighting;
-            _keyboardView.Visibility = lighting ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
-            _lightingView.Visibility = lighting ? System.Windows.Visibility.Visible   : System.Windows.Visibility.Collapsed;
-            settings.ActiveTopTab = tab;
-            // Visual: active tab gets DdAccent fill, inactive gets transparent
-            // with DdBorderThin outline. Mirrors how the SegmentedTabStyle
-            // RadioButton template handled this internally.
-            var active = (System.Windows.Media.Brush)FindResource("DdAccent");
-            var inactiveBg = System.Windows.Media.Brushes.Transparent;
-            var inactiveBorder = (System.Windows.Media.Brush)FindResource("DdBorderThin");
-            var activeFg = (System.Windows.Media.Brush)FindResource("DdFg1");
-            var inactiveFg = (System.Windows.Media.Brush)FindResource("DdFg2");
-            TopTabKeyboardBtn.Background  = lighting ? inactiveBg     : active;
-            TopTabKeyboardBtn.BorderBrush = lighting ? inactiveBorder : active;
-            TopTabKeyboardBtn.Foreground  = lighting ? inactiveFg     : activeFg;
-            TopTabLightingBtn.Background  = lighting ? active         : inactiveBg;
-            TopTabLightingBtn.BorderBrush = lighting ? active         : inactiveBorder;
-            TopTabLightingBtn.Foreground  = lighting ? activeFg       : inactiveFg;
+            if (_keyboardView is null) return;
+            if (tab is not (TopTab.Keyboard or TopTab.Remap or TopTab.Lighting)) tab=TopTab.Keyboard;
+            // Only the local editor is hosted here; the legacy RGB view is never enabled.
+            if (_visibleA75Editor is not null)
+            {
+                _visibleA75Editor.CloseDiagnostics();
+                _visibleA75Editor.Visibility=Visibility.Collapsed;
+                _visibleA75Editor=null;
+            }
+            if (tab != TopTab.Keyboard)
+            {
+                int index=ProfileManager.CurrentIndex;
+                if(index<0 || index>=ProfileManager.Profiles.Count) tab=TopTab.Keyboard;
+                else
+                {
+                    var item=ProfileManager.Profiles[index];
+                    try
+                    {
+                        A75ProtocolPreview editor;
+                        if(tab==TopTab.Lighting && settings.A75GlobalLighting)
+                        {
+                            if(_globalLightingEditor is null)
+                            {
+                                var source=settings.A75GlobalLightingDraft?.Copy()??new A75Draft();source.Remaps.Clear();
+                                _globalLightingEditor=new A75ProtocolPreview(source,"Global lighting",draft=>{
+                                    var copy=draft.Copy();copy.Remaps.Clear();settings.A75GlobalLightingDraft=copy;settings.Save();
+                                },embedded:true,globalLighting:true,setLightingScope:SetA75LightingScope);
+                                _globalLightingEditor.Visibility=Visibility.Collapsed;
+                                PerfViewHost.Children.Add(_globalLightingEditor);
+                            }
+                            editor=_globalLightingEditor;
+                        }
+                        else if(!_a75Editors.TryGetValue(item,out editor))
+                        {
+                            editor=new A75ProtocolPreview(item.A75Draft,item.Name,draft=>ProfileManager.SaveA75Draft(item,draft),embedded:true,setLightingScope:SetA75LightingScope);
+                            editor.Visibility=Visibility.Collapsed;
+                            _a75Editors.Add(item,editor);
+                            PerfViewHost.Children.Add(editor);
+                        }
+                        editor.SetProfileName(ReferenceEquals(editor,_globalLightingEditor)?"Global lighting":item.Name);
+                        editor.SelectPage(tab==TopTab.Lighting);
+                        editor.Visibility=Visibility.Visible;
+                        _visibleA75Editor=editor;
+                    }
+                    catch(Exception ex)
+                    {
+                        System.Windows.MessageBox.Show(this,ex.Message,"A75 offline editor");
+                        tab=TopTab.Keyboard;
+                    }
+                }
+            }
+            _keyboardView.Visibility=tab==TopTab.Keyboard?Visibility.Visible:Visibility.Collapsed;
+            if(_lightingView is not null)_lightingView.Visibility=Visibility.Collapsed;
+            settings.ActiveTopTab=tab;
+            var active=(System.Windows.Media.Brush)FindResource("DdAccent");
+            var inactiveBorder=(System.Windows.Media.Brush)FindResource("DdBorderThin");
+            var activeFg=(System.Windows.Media.Brush)FindResource("DdFg1");
+            var inactiveFg=(System.Windows.Media.Brush)FindResource("DdFg2");
+            foreach(var (button,mode) in new[]{(TopTabKeyboardBtn,TopTab.Keyboard),(TopTabRemapBtn,TopTab.Remap),(TopTabLightingBtn,TopTab.Lighting)})
+            {
+                bool selected=tab==mode;
+                button.Background=selected?active:System.Windows.Media.Brushes.Transparent;
+                button.BorderBrush=selected?active:inactiveBorder;
+                button.Foreground=selected?activeFg:inactiveFg;
+            }
+        }
+
+        private void RefreshEmbeddedEditor()
+        {
+            // Keep unsaved drafts per profile, but discard cached views for deleted profiles.
+            foreach(var item in _a75Editors.Keys.Where(p=>!ProfileManager.Profiles.Any(x=>ReferenceEquals(x,p))).ToArray())
+            {
+                var editor=_a75Editors[item];
+                PerfViewHost.Children.Remove(editor);_a75Editors.Remove(item);
+                if(ReferenceEquals(_visibleA75Editor,editor))_visibleA75Editor=null;
+            }
+            if(settings.ActiveTopTab!=TopTab.Keyboard)ShowTopTab(settings.ActiveTopTab);
         }
 
         private static string FormatKeybind(int vk, int mods)
@@ -1619,7 +1730,7 @@ namespace WpfApp
             // Escape cancels recording; if a keybind was already set it clears it
             if (actualKey == Key.Escape && isRecordingDirectKeybind)
             {
-                isRecordingDirectKeybind = false;
+                EndDirectRecording();
                 if (selectedProfile is { } item)
                 {
                     UnregisterDirectHandler(item);
@@ -1635,14 +1746,14 @@ namespace WpfApp
             if (Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) mods |= KeyHandler.MOD_ALT;
             if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) mods |= KeyHandler.MOD_SHIFT;
             int vk = KeyHandler.ToKeycode(actualKey);
+            if(vk<=0 || vk==255) return;
 
             // Plain-key bindings register a global hotkey that swallows the
             // key system-wide while the app is running — typing [ would
             // switch profiles instead of typing [. Hard rule, not a tip.
             if (mods == 0)
             {
-                isRecordingDirectKeybind = false;
-                UpdateDirectKeybindLabel();
+                EndDirectRecording();
                 ShowInfoOverlay(
                     title: "Modifier required",
                     body: "Profile hotkeys must include Ctrl, Alt, or Shift. A plain key would stop working for normal typing while this app runs — Windows hands the key globally to whoever registered it first.",
@@ -1656,12 +1767,12 @@ namespace WpfApp
                 var conflict = FindHotkeyConflict(vk, mods, excludeProfile: profile);
                 if (conflict is not null)
                 {
-                    isRecordingDirectKeybind = false;
-                    UpdateDirectKeybindLabel();
+                    EndDirectRecording();
                     ShowHotkeyConflictWarning(conflict);
                     return;
                 }
-                isRecordingDirectKeybind = false;
+                EndDirectRecording();
+                UnregisterDirectHandler(profile);
                 profile.DirectSwitchKey = vk;
                 profile.DirectSwitchModifiers = mods;
                 RegisterDirectHandler(profile);
@@ -1674,23 +1785,32 @@ namespace WpfApp
             // WinEventProc is invoked on a background thread (WineventOutofcontext).
             // Resolve the path here while we are still inside WinEventProc's using(Process)
             // block, then marshal all UI / ProfileManager work to the UI thread.
+            if (e.ProcessId == (uint)Environment.ProcessId) return;
             var path = e.Process.GetPathFromProcessId();
+            if (string.IsNullOrWhiteSpace(path)) return;
             Dispatcher.BeginInvoke(() =>
             {
+                if (_shuttingDown || detailsProfile is not null || processSelectorWindow is not null ||
+                    System.Windows.Interop.ComponentDispatcher.IsThreadModal) return;
                 // If no profiles have process triggers configured, do nothing.
                 // Without this guard the default-profile fallback fires on every focus
                 // change and undoes any switch the user just made with a direct keybind.
                 if (!ProfileManager.Profiles.Any(p => p.ProcessTriggers.Length > 0)) return;
 
-                var profileToSwitchTo = ProfileManager.Profiles.FirstOrDefault(p => p.ProcessTriggers.Any(pt => pt.Equals(path, StringComparison.OrdinalIgnoreCase)))
-                    ?? ProfileManager.Profiles.FirstOrDefault(p => p.IsDefault);
+                var owners = A75ProcessTriggers.Owners(ProfileManager.Profiles, path);
+                if (owners.Length > 1)
+                {
+                    DebugLogger.Log($"Process trigger conflict: '{path}' assigned to multiple profiles; switch skipped.");
+                    return;
+                }
+                var profileToSwitchTo = owners.FirstOrDefault() ?? ProfileManager.Profiles.FirstOrDefault(p => p.IsDefault);
                 // Every focus change lands here. Re-pushing the profile that's
                 // already active rewrote the whole keyboard config on each
                 // alt-tab (and, on an A75 Ultra, each push could unbind keys,
                 // #6). Only switch when the target actually differs.
                 if (profileToSwitchTo is { } profile && !ProfileManager.IsSelected(profile))
                 {
-                    ProfileManager.SwitchTo(profile);
+                    ProfileManager.SwitchTo(profile,processTriggered:true);
                 }
             });
         }
@@ -1893,20 +2013,11 @@ namespace WpfApp
                 ShowRenameOverlay(item);
         }
 
-        // Opens the per-profile details overlay (process triggers, notes,
-        // direct keybind, default flag) for the clicked sidebar entry. Selects
-        // the row first so the overlay's bindings target the correct profile —
-        // because sidebar selection now also activates, clicking this in a
-        // non-active row switches to it as a side-effect. That's consistent
-        // with the rest of the sidebar model.
+        // Editing a profile's metadata must not activate it or switch hardware.
         private void OnSidebarOpenDetailsClicked(object sender, RoutedEventArgs e)
         {
-            if (sender is not System.Windows.Controls.Button btn) return;
-            if (btn.Tag is not ProfileItem item) return;
-            if (!ReferenceEquals(ProfileListBox.SelectedItem, item))
-                ProfileListBox.SelectedItem = item;
-            ProfileDetailsTitle.Text = $"{item.Name} — details";
-            ProfileDetailsOverlay.Visibility = Visibility.Visible;
+            if (sender is System.Windows.Controls.Button btn && btn.Tag is ProfileItem item)
+                OpenProfileDetails(item);
         }
 
         private void OnListBoxPreviewRightClick(object sender, MouseButtonEventArgs e)
@@ -1956,6 +2067,18 @@ namespace WpfApp
             // safer and idempotent if already set.
             if (!ReferenceEquals(ProfileListBox.SelectedItem, clicked))
                 ProfileListBox.SelectedItem = clicked;
+
+            // A cancelled unsaved-changes dialog restores the old selection.
+            // Never enqueue a hardware switch for the rejected destination.
+            if (!ReferenceEquals(ProfileListBox.SelectedItem, clicked)) return;
+
+            // A deliberate sidebar click uses the same saved-profile queue as
+            // a tray/hotkey switch. Startup restore, right-click selection and
+            // programmatic selection changes still do not initiate writes.
+            // The session opt-in, device identity gate, modal wait and advanced-mode
+            // restrictions are enforced by the existing ProfileManager path.
+            if (ProfileManager.A75AutoSyncEnabled && ProfileManager.IsSelected(clicked))
+                ProfileManager.SwitchTo(clicked);
 
             // Always sync the field. SelectionChanged is unreliable when the
             // Selector is in a confused state (it sometimes reports the wrong
@@ -2033,20 +2156,32 @@ namespace WpfApp
 
         private void OnOpenProfileDetailsClicked(object sender, RoutedEventArgs e)
         {
-            if (selectedProfile is null) return;
-            ProfileDetailsTitle.Text = $"{selectedProfile.Name} — details";
+            if (selectedProfile is { } item) OpenProfileDetails(item);
+        }
+
+        private void OpenProfileDetails(ProfileItem item)
+        {
+            EndDirectRecording();
+            detailsProfile = item;
+            ProfileDetailsTitle.Text = $"{item.Name} — details";
+            ProfileNoteTextBox.Text = item.Note;
+            RefreshProcessDetails(item);
             ProfileDetailsOverlay.Visibility = Visibility.Visible;
         }
 
-        private void ProfileDetailsClose_Click(object sender, RoutedEventArgs e)
+        private void CloseProfileDetails()
         {
+            if (detailsProfile is { } item) item.Note = ProfileNoteTextBox.Text ?? string.Empty;
+            detailsProfile = null;
             ProfileDetailsOverlay.Visibility = Visibility.Collapsed;
+            UpdateDetailPanel();
         }
+
+        private void ProfileDetailsClose_Click(object sender, RoutedEventArgs e) => CloseProfileDetails();
 
         private void ProfileDetailsOverlay_Dismiss(object sender, MouseButtonEventArgs e)
         {
-            if (e.OriginalSource == ProfileDetailsOverlay)
-                ProfileDetailsOverlay.Visibility = Visibility.Collapsed;
+            if (e.OriginalSource == ProfileDetailsOverlay) CloseProfileDetails();
         }
 
 
@@ -2179,11 +2314,7 @@ namespace WpfApp
         // conflict — otherwise the user gets silent failure.
         private void CancelRecordingWithConflictWarning(string owner)
         {
-            if (isRecordingDirectKeybind)
-            {
-                isRecordingDirectKeybind = false;
-                UpdateDirectKeybindLabel();
-            }
+            EndDirectRecording();
             ShowHotkeyConflictWarning(owner);
         }
 
@@ -2347,9 +2478,19 @@ namespace WpfApp
         private void OnDirectKeybindBadgeClicked(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
             if (selectedProfile is null) return;
-            ShowHotkeyHint();
-            isRecordingDirectKeybind = true;
-            DirectKeybindLabel.Text = "Press keys…";
+            if (isRecordingDirectKeybind) { EndDirectRecording(); return; }
+            isRecordingDirectKeybind=true;
+            SuspendGlobalHotkeys();
+            DirectKeybindLabel.Text="Press keys… (Esc clears)";
+            ShowEditorBanner("Press Ctrl, Alt or Shift with a key. Escape clears the hotkey; click again to cancel.");
+        }
+
+        private void EndDirectRecording()
+        {
+            if (!isRecordingDirectKeybind) return;
+            isRecordingDirectKeybind=false;
+            ResumeGlobalHotkeys();
+            UpdateDirectKeybindLabel();
         }
 
         private void UpdateDirectKeybindLabel()
@@ -2365,32 +2506,35 @@ namespace WpfApp
 
         private void OnAddProcessTriggerClicked(object sender, RoutedEventArgs e)
         {
-            if (selectedProfile is { } item)
+            if (detailsProfile is not { } item || processSelectorWindow is not null) return;
+            var window = new ProcessSelector(item, path => A75ProcessTriggers.OtherOwner(ProfileManager.Profiles, item, path));
+            processSelectorWindow = window;
+            try
             {
-                processSelectorWindow?.Close();
-                processSelectorWindow = new ProcessSelector(item);
-                processSelectorWindow.Owner = this;
-                processSelectorWindow.SetStoredProcesses(item.ProcessTriggers);
-                processSelectorWindow.StoredProcesses.CollectionChanged += HandleStoredProcessesCollectionChanged;
-                processSelectorWindow.ShowDialog();
-                UpdateDetailPanel();
+                window.Owner = this;
+                window.SetStoredProcesses(item.ProcessTriggers);
+                window.ShowDialog();
+                // Commit only to the original target, even if the active profile changed.
+                var paths = A75ProcessTriggers.Unique(window.StoredProcesses.Select(pr => pr.ProcessPath));
+                if (ProfileManager.Profiles.Any(p => ReferenceEquals(p, item)) &&
+                    !item.ProcessTriggers.SequenceEqual(paths, StringComparer.Ordinal))
+                    item.ProcessTriggers = paths;
+            }
+            finally
+            {
+                processSelectorWindow = null;
+                if (ReferenceEquals(detailsProfile, item)) RefreshProcessDetails(item);
+                if (ReferenceEquals(selectedProfile, item)) UpdateDetailPanel();
             }
         }
 
         private void OnRemoveTriggerClicked(object sender, RoutedEventArgs e)
         {
-            if (sender is System.Windows.Controls.Button button && button.Tag is string triggerPath && selectedProfile is { } item)
+            if (sender is System.Windows.Controls.Button button && button.Tag is string triggerPath && detailsProfile is { } item)
             {
-                item.ProcessTriggers = item.ProcessTriggers.Where(t => t != triggerPath).ToArray();
-                UpdateDetailPanel();
-            }
-        }
-
-        private void HandleStoredProcessesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-        {
-            if (processSelectorWindow is { } window)
-            {
-                window.ProfileItem.ProcessTriggers = window.StoredProcesses.Select(pr => pr.ProcessPath).ToArray();
+                item.ProcessTriggers = item.ProcessTriggers.Where(t => !A75ProcessTriggers.Same(t, triggerPath)).ToArray();
+                RefreshProcessDetails(item);
+                if (ReferenceEquals(selectedProfile, item)) UpdateDetailPanel();
             }
         }
 
@@ -2475,19 +2619,27 @@ namespace WpfApp
                 {
                     // Tab strip serves no purpose with only one tab — hide it
                     // entirely so the keyboard view takes the full pane.
-                    TopTabStrip.Visibility = System.Windows.Visibility.Collapsed;
-                    DebugLogger.Log("Window_Loaded: RgbLightingEnabled=false, TopTabStrip hidden");
+                    TopTabStrip.Visibility = System.Windows.Visibility.Visible;
+                    DebugLogger.Log("A75 offline editor enabled; legacy RGB view disabled");
                 }
 
                 // Restore last-active tab from settings. ShowTopTab updates
                 // both visibility and the active-button visual styling.
                 ShowTopTab(settings.ActiveTopTab);
+                // Restore switch preferences only after initial UI/profile selection.
+                // Enabling the queue does not transmit a profile on startup.
+                if (A75RgbTrial.HardwareSessionAvailable && settings.A75AutoSwitch)
+                {
+                    ProfileManager.SetA75AutoSync(true);
+                    if (settings.A75FastSwitch) ProfileManager.SetA75FastSync(true);
+                }
             }
 
-            if (ShouldStartMinimized)
-            {
-                WindowState = WindowState.Minimized;
-            }
+            _restoringWindowState=true;
+            if(settings.A75WindowMaximized) WindowState=WindowState.Maximized;
+            if (ShouldStartMinimized) WindowState=WindowState.Minimized;
+            _restoringWindowState=false;
+            _windowStateReady=true;
         }
 
         public void Restore()
@@ -2496,15 +2648,21 @@ namespace WpfApp
             // tray double-click can race the exit path.
             if (_shuttingDown || _windowClosed) return;
             Show();
-            WindowState = WindowState.Normal;
+            if(WindowState==WindowState.Minimized) WindowState=settings.A75WindowMaximized?WindowState.Maximized:WindowState.Normal;
             Activate();
             Topmost = true;
             Topmost = false;
             Focus();
         }
 
+        private bool _windowStateReady, _restoringWindowState;
         private void Window_StateChanged(object sender, EventArgs e)
         {
+            if (_windowStateReady && !_restoringWindowState && WindowState!=WindowState.Minimized)
+            {
+                try { settings.A75WindowMaximized=WindowState==WindowState.Maximized; settings.Save(); }
+                catch(Exception ex){DebugLogger.Log("Window state save: "+ex.Message);}
+            }
             bool maximized = WindowState == WindowState.Maximized;
             OuterBorder.CornerRadius = maximized ? new CornerRadius(0) : new CornerRadius(12);
             SidebarBorder.CornerRadius = maximized ? new CornerRadius(0) : new CornerRadius(0, 0, 0, 12);
@@ -2561,8 +2719,8 @@ namespace WpfApp
 
         private void OnProfileNoteChanged(object sender, RoutedEventArgs e)
         {
-            if (selectedProfile is null) return;
-            selectedProfile.Note = ProfileNoteTextBox.Text ?? string.Empty;
+            if (detailsProfile is { } item)
+                item.Note = ProfileNoteTextBox.Text ?? string.Empty;
         }
 
         private void HelpIcon_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e) { }
@@ -2571,10 +2729,15 @@ namespace WpfApp
 
         private void OnRefreshProfilesClicked(object sender, RoutedEventArgs e)
         {
-            // Re-push whatever profile is currently active — matches the
-            // tooltip. ApplyCurrentProfile short-circuits gracefully when
-            // no profile is selected.
-            ProfileManager.ApplyCurrentProfile();
+            // Manual recovery/advanced trial: same guarded saved-profile plan previously in the tray.
+            if (A75RgbTrial.Enabled)
+            {
+                if (System.Windows.MessageBox.Show(this,
+                    "Resend the saved profile, including all three key layers? Global lighting stays untouched. Close other keyboard drivers and stop tracking first.",
+                    "Resynchronize profile", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                ProfileManager.ApplySavedA75ProfileTrial();
+            }
+            else ProfileManager.ApplyCurrentProfile();
         }
 
         private void OnCheckChanged(object? sender, EventArgs e)

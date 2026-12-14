@@ -25,7 +25,7 @@ public static class StartupShortcutHelper
     /// filename. Equals the canonical exe's base name, so users who already
     /// have startup enabled from an installed copy need no migration.
     /// </summary>
-    private const string APP_NAME = "DrunkDeer-Control";
+    private const string APP_NAME = "A75-Control-Lab";
 
     private const string REGISTRY_KEY_PATH = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
 
@@ -35,7 +35,7 @@ public static class StartupShortcutHelper
     /// "DrunkdeerControl", optionally with a " (N)" browser-duplicate suffix.
     /// </summary>
     private static readonly Regex OurNamePattern =
-        new(@"^drunkdeer[ -]?control( \(\d+\))?$",
+        new(@"^a75-control-lab$",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     /// <summary>
@@ -45,14 +45,11 @@ public static class StartupShortcutHelper
     /// </summary>
     private static string? ResolveTargetExe()
     {
-        var canonical = InstallationManager.CanonicalExePath;
-        if (!string.IsNullOrEmpty(canonical) && File.Exists(canonical))
-            return canonical;
         return Environment.ProcessPath
             ?? Process.GetCurrentProcess().MainModule?.FileName;
     }
 
-    private static string BuildCommand(string exePath) => $"\"{exePath}\" --start-minimized";
+    private static string BuildCommand(string exePath) => $"\"{exePath}\" --start-minimized" + (Environment.GetCommandLineArgs().Contains("--a75-offline") ? " --a75-offline" : "");
 
     /// <summary>
     /// True if startup is enabled under the canonical name OR any

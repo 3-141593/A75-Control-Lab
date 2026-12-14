@@ -79,8 +79,8 @@ public static class HidDeviceExtensions
         {
             if (!stream.TryWritePacket(packets[i]))
             {
-                DebugLogger.Log($"  packet {i}/{packets.Length} failed (continuing batch)");
-                failed++;
+                DebugLogger.Log($"  packet {i}/{packets.Length} failed (stopping batch)");
+                return false;
             }
         }
         if (failed == 0)
@@ -92,8 +92,11 @@ public static class HidDeviceExtensions
 
     public static bool TryWritePacket(this HidStream stream, byte[] packet)
     {
+        if (!A75Safety.Allows(stream.Device, packet)) return false;
         var response = stream.WritePacket(packet);
-        if (response.Length > 0 && response.First() == packet[0]) return true;
+        bool MatchesAck(byte[] r) => packet[0] == 0xb6 || (packet[0] == 0xa0 && packet[2] == 4)
+            ? r.SequenceEqual(packet) : r.Length > 0 && r[0] == packet[0];
+        if (MatchesAck(response)) return true;
 
         // The sync handle may be sharing the device with the keystroke-tracking
         // listener. Windows delivers every input report (including 0xB7 depth
@@ -106,7 +109,7 @@ public static class HidDeviceExtensions
             {
                 var raw = stream.Read();
                 var trimmed = raw.Skip(1).ToArray();
-                if (trimmed.Length > 0 && trimmed[0] == packet[0])
+                if (MatchesAck(trimmed))
                 {
                     DebugLogger.LogVerbose($"  <- {trimmed.PacketToString()} (drained {attempt + 1} unrelated packets)");
                     return true;
@@ -162,7 +165,7 @@ public static class HidDeviceExtensions
     // IGen2Channel.cs for why this is required.
     public static bool WritePacketNoAck(this HidStream stream, byte[] packet)
     {
-        if (packet.Length < 1) return false;
+        if (!A75Safety.Allows(stream.Device, packet)) return false;
         // 64 bytes is the gen-2 0x55 0xA1 WriteKeyTriggerChunk wire payload
         // (8-byte envelope + 56-byte data). The gen-1 path uses 63-byte
         // packets exclusively (Packets.PACKET_SIZE), so this only matters
@@ -193,7 +196,7 @@ public static class HidDeviceExtensions
 
     public static byte[] WritePacket(this HidStream stream, byte[] packet)
     {
-        if (packet.Length < 1) return [];
+        if (!A75Safety.Allows(stream.Device, packet)) return [];
         if (packet.Length > 64)
         {
             throw new Exception(string.Format("Packet {0}, probably should be of length <= 64", PacketToString(packet)));
@@ -255,19 +258,21 @@ public static class HidDeviceExtensions
             // PreQuiesce is wasted. Captured log evidence 2026-05-27 (LW
             // toggle-off → A spam) traced to the firmware still being in
             // LW-on state when remap rewrote slot 64.
-            if (bundle.PreQuiesce is not null) { stream.WritePacketNoAck(bundle.PreQuiesce); Thread.Sleep(15); }
+            if (bundle.PreQuiesce is not null) { if (!stream.WritePacketNoAck(bundle.PreQuiesce)) return (false, false); Thread.Sleep(15); }
             // PrePassClearRtpUpper — extra `aa 00 01` BEFORE the remap stream
             // flushes stale rtpNumber→HID mappings the firmware retained from
             // a previous profile push. Without it, switching profiles can
             // leave Y release emitting the previous profile's T HID code.
-            if (bundle.PrePassClearRtpUpper is not null) stream.WritePacketNoAck(bundle.PrePassClearRtpUpper);
+            if (bundle.PrePassClearRtpUpper is not null) if (!stream.WritePacketNoAck(bundle.PrePassClearRtpUpper)) return (false, false);
             bool remapOk = bundle.Remap.Length == 0 || stream.WritePacket(bundle.Remap);
+            if (!remapOk) return (false, false);
             // Re-send group=1 immediately before ClearRtpUpper when LW/RDT pairs
             // are active — mirrors JS rtpSaveToKeyboard which re-flushes the
             // KeyType=4-modified group=1 packets right before the 0xAA sentinel.
-            if (bundle.RtpRemapReflush is not null) stream.WritePacket(bundle.RtpRemapReflush);
-            if (bundle.ClearRtpUpper is not null) stream.WritePacketNoAck(bundle.ClearRtpUpper);
+            if (bundle.RtpRemapReflush is not null && !stream.WritePacket(bundle.RtpRemapReflush)) return (false, false);
+            if (bundle.ClearRtpUpper is not null) if (!stream.WritePacketNoAck(bundle.ClearRtpUpper)) return (false, false);
             bool rtpAuthOk = bundle.RtpAuthority.Length == 0 || stream.WritePacket(bundle.RtpAuthority);
+            if (!rtpAuthOk) return (false, false);
             // ClearRtp BEFORE EarlyCommonSwitch — purge the firmware's stale
             // pair-table cache from the previous profile (or previous RDT
             // toggle-on) BEFORE re-enabling the LW/RDT mode bit. Previously
@@ -304,17 +309,17 @@ public static class HidDeviceExtensions
             // driver paces sends with setTimeout(…, 0) which gives ~1-4 ms
             // of event-loop spacing; 15 ms is the conservative replacement.
             // Total added wall time on a pair-bearing sync is ~75 ms.
-            if (bundle.ClearRtpAll is not null) { stream.WritePacketNoAck(bundle.ClearRtpAll); Thread.Sleep(15); }
-            if (bundle.ClearRtp is not null) { stream.WritePacketNoAck(bundle.ClearRtp); Thread.Sleep(15); }
+            if (bundle.ClearRtpAll is not null) { if (!stream.WritePacketNoAck(bundle.ClearRtpAll)) return (false, false); Thread.Sleep(15); }
+            if (bundle.ClearRtp is not null) { if (!stream.WritePacketNoAck(bundle.ClearRtp)) return (false, false); Thread.Sleep(15); }
             // EarlyCommonSwitch — sent AFTER ClearRtp (see above) but BEFORE
             // LwPairs / AckedBatch so the firmware sees the LW/RDT mode bits
             // set when subsequent pair-table writes land. Without this the
             // firmware is still in PreQuiesce state and silently ignores
             // the pair-table packet. Trailing CS in AckedBatch re-asserts
             // the same state at end-of-sync.
-            if (bundle.EarlyCommonSwitch is not null) { stream.WritePacketNoAck(bundle.EarlyCommonSwitch); Thread.Sleep(15); }
+            if (bundle.EarlyCommonSwitch is not null) { if (!stream.WritePacketNoAck(bundle.EarlyCommonSwitch)) return (false, false); Thread.Sleep(15); }
             // LwPairs (fc 01) — registers Last-Win pair table when LW is on.
-            if (bundle.LwPairs is not null) { stream.WritePacketNoAck(bundle.LwPairs); Thread.Sleep(15); }
+            if (bundle.LwPairs is not null) { if (!stream.WritePacketNoAck(bundle.LwPairs)) return (false, false); Thread.Sleep(15); }
             // RdtPairs (fc 03) — registers Release-Dual-Trigger pair table
             // with per-pair active/reset thresholds. Added v2.4.0 after
             // re-examining the newer keybord.net.cn bundle (see
@@ -327,9 +332,10 @@ public static class HidDeviceExtensions
             // If both LW and RDT are enabled simultaneously (rare —
             // CommonSwitch byte 10 = 3), we send both packets back-to-back
             // and let the firmware register each pair table independently.
-            if (bundle.RdtPairs is not null) { stream.WritePacketNoAck(bundle.RdtPairs); Thread.Sleep(15); }
+            if (bundle.RdtPairs is not null) { if (!stream.WritePacketNoAck(bundle.RdtPairs)) return (false, false); Thread.Sleep(15); }
             bool ackedOk = bundle.AckedBatch.Length == 0 || stream.WritePacket(bundle.AckedBatch);
-            foreach (var p in bundle.FireForget) stream.WritePacketNoAck(p);
+            if (!ackedOk) return (false, false);
+            foreach (var p in bundle.FireForget) if (!stream.WritePacketNoAck(p)) return (false, false);
             return (ok: ackedOk && remapOk && rtpAuthOk, disconnected: false);
         }
         catch (Exception ex)

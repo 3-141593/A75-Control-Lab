@@ -6,14 +6,13 @@
              xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
              mc:Ignorable="d"
              d:DesignWidth="360" d:DesignHeight="520"
-             Width="360">
+             HorizontalAlignment="Stretch">
     <Border Background="{DynamicResource DdSurface2}"
             BorderBrush="{DynamicResource DdBorderThin}"
-            BorderThickness="1,0,0,0">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Style="{StaticResource DdThinScrollViewer}">
-            <StackPanel Margin="24,28">
+            BorderThickness="1" CornerRadius="{DynamicResource DdRadiusLg}">
+        <StackPanel Margin="20,18" MaxWidth="840">
                 <!-- Eyebrow -->
-                <TextBlock Text="SET ACTION POINT"
+                <TextBlock Text="SET ACTUATION POINT"
                            FontFamily="{DynamicResource DdFontSans}"
                            FontSize="10"
                            FontWeight="Medium"
@@ -163,13 +162,13 @@
                              LostKeyboardFocus="ValueBox_LostFocus"
                              GotKeyboardFocus="ValueBox_GotFocus"/>
                 </Grid>
-                <Slider x:Name="ApSlider"
+                <Slider IsMoveToPointEnabled="True" x:Name="ApSlider"
                         Margin="0,8,0,0"
                         Minimum="0.2" Maximum="2.0"
-                        SmallChange="0.05" LargeChange="0.25"
+                        SmallChange="0.1" LargeChange="0.5"
                         TickFrequency="0.1"
                         TickPlacement="BottomRight"
-                        IsSnapToTickEnabled="False"
+                        IsSnapToTickEnabled="True"
                         AutomationProperties.Name="Actuation point in millimetres"
                         ValueChanged="ApSlider_ValueChanged"/>
                 <!-- Numbered tick labels — proportional columns over the slider's
@@ -204,20 +203,6 @@
                                Foreground="{DynamicResource DdFg3}"
                                HorizontalAlignment="Center"/>
                 </Grid>
-                <Grid Margin="0,6,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="0.2 mm · shallow"
-                               FontFamily="{DynamicResource DdFontSans}" FontSize="10"
-                               Foreground="{DynamicResource DdFg3}"/>
-                    <TextBlock Grid.Column="1" Text="deep · 2.0 mm (default)"
-                               FontFamily="{DynamicResource DdFontSans}" FontSize="10"
-                               Foreground="{DynamicResource DdFg3}"
-                               TextAlignment="Right"/>
-                </Grid>
-
                 <!-- Noise-floor warning. Hall-effect switches have an analog
                      rest-position drift of roughly 0.1-0.3 mm; setting AP
                      below that threshold causes phantom triggers and key
@@ -239,26 +224,17 @@
                                Text="⚠ Below the sensor noise floor — keys may spam-trigger without being touched. Hall-effect switches have ~0.1-0.3 mm of rest drift; 0.4 mm is a practical minimum. Reproduces in the official DrunkDeer driver too."/>
                 </Border>
 
-                <!-- Heat-scale legend. Mirrors KeyCap.UpdateVisuals():
-                     AP <= 1.0 mm → DdActuationLow (indigo)
-                     1.0 < AP < 2.8 → neutral (default key border)
-                     AP >= 2.8 mm → DdActuationHigh (purple)
-                     Gradient stops are placed at the matching positions in
-                     the 0.2-3.8 range so the legend lines up with the slider.
-                     (1.0 - 0.2)/3.6 = 22 %, (2.8 - 0.2)/3.6 = 72 %. -->
+                <!-- Single continuous heat-scale legend for the A75 keycap tint. -->
                 <Border Margin="0,12,0,0"
                         CornerRadius="{DynamicResource DdRadiusSm}"
                         BorderBrush="{DynamicResource DdBorderThin}"
                         BorderThickness="1"
                         Height="8"
-                        ToolTip="How keys are tinted on the canvas based on their actuation point.">
+                        ToolTip="Keycap tint: white at 0.2 mm, purple at 2.0 mm.">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
-                            <GradientStop Color="#FF7986CB" Offset="0.0"/>
-                            <GradientStop Color="#FF7986CB" Offset="0.22"/>
-                            <GradientStop Color="#1AFFFFFF" Offset="0.50"/>
-                            <GradientStop Color="#FF9575CD" Offset="0.78"/>
-                            <GradientStop Color="#FF9575CD" Offset="1.0"/>
+                            <GradientStop Color="#FFFFFFFF" Offset="0"/>
+                            <GradientStop Color="#FF9575CD" Offset="1"/>
                         </LinearGradientBrush>
                     </Border.Background>
                 </Border>
@@ -268,22 +244,21 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="Shallow tint"
+                    <TextBlock Grid.Column="0" Text="0.2 mm · Shallow"
                                FontFamily="{DynamicResource DdFontSans}" FontSize="9"
                                Foreground="{DynamicResource DdFg3}"
                                HorizontalAlignment="Left"/>
-                    <TextBlock Grid.Column="1" Text="Default"
+                    <TextBlock Grid.Column="1" Text="1.1 mm"
                                FontFamily="{DynamicResource DdFontSans}" FontSize="9"
-                               Foreground="{DynamicResource DdFg3}"
-                               HorizontalAlignment="Center"/>
-                    <TextBlock Grid.Column="2" Text="Deep tint"
+                               Foreground="{DynamicResource DdFg3}" HorizontalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" Text="2.0 mm · Deep"
                                FontFamily="{DynamicResource DdFontSans}" FontSize="9"
                                Foreground="{DynamicResource DdFg3}"
                                HorizontalAlignment="Right"/>
                 </Grid>
 
                 <!-- RT toggle row -->
-                <Border Background="{DynamicResource DdSurfaceRow}"
+                <Border x:Name="RtToggleRow" Background="{DynamicResource DdSurfaceRow}"
                         BorderBrush="{DynamicResource DdBorderThin}"
                         BorderThickness="1"
                         CornerRadius="{DynamicResource DdRadiusMd}"
@@ -295,7 +270,7 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="Use Rapid Trigger on these keys"
+                            <TextBlock Text="Set RT sensitivities for these keys"
                                        TextWrapping="Wrap"
                                        FontFamily="{DynamicResource DdFontSans}"
                                        FontSize="12"
@@ -308,7 +283,7 @@
                                        Margin="0,3,0,0"
                                        TextWrapping="Wrap"/>
                             <TextBlock x:Name="RtOffHint"
-                                       Text="Off — these keys use the actuation point only, even when Rapid Trigger is on at the top. Switch on to set Down / Up."
+                                       Text="Off — local profile only. This firmware does not expose individual RT-off; with global RT on, set nonzero sensitivities for every key."
                                        FontFamily="{DynamicResource DdFontSans}"
                                        FontSize="10"
                                        Foreground="{DynamicResource DdWarn}"
@@ -348,37 +323,17 @@
                                  LostKeyboardFocus="ValueBox_LostFocus"
                                  GotKeyboardFocus="ValueBox_GotFocus"/>
                     </Grid>
-                    <Slider x:Name="DsSlider" Margin="0,8,0,0"
+                    <Slider IsMoveToPointEnabled="True" x:Name="DsSlider" Margin="0,8,0,0"
                             Minimum="0.1" Maximum="2.0"
                             SmallChange="0.1" LargeChange="0.5"
                             TickFrequency="0.1"
-                            TickPlacement="BottomRight"
+                            TickPlacement="BottomRight" IsSnapToTickEnabled="True"
                             AutomationProperties.Name="Rapid Trigger down sensitivity in millimetres"
                             ValueChanged="DsSlider_ValueChanged"/>
-                    <!-- Tick labels: 0.5, 1.0, 1.5 over the 0.1-2.0 mm range.
-                         Span = 1.9 mm. 0.5 → (0.5-0.1)/1.9 = 21.05 %,
-                         1.0 → 47.37 %, 1.5 → 73.68 %. Padding columns absorb
-                         the leading 0.1-0.5 and trailing 1.5-2.0 segments. -->
-                    <Grid Margin="10,2,10,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="21.05*"/>  <!-- 0.1 → 0.5 -->
-                            <ColumnDefinition Width="26.32*"/>  <!-- 0.5 → 1.0 -->
-                            <ColumnDefinition Width="26.32*"/>  <!-- 1.0 → 1.5 -->
-                            <ColumnDefinition Width="26.32*"/>  <!-- 1.5 → 2.0 -->
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Grid.ColumnSpan="2" Text="0.5"
-                                   FontFamily="{DynamicResource DdFontSans}" FontSize="9"
-                                   Foreground="{DynamicResource DdFg3}"
-                                   HorizontalAlignment="Center"/>
-                        <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Text="1.0"
-                                   FontFamily="{DynamicResource DdFontSans}" FontSize="9"
-                                   Foreground="{DynamicResource DdFg3}"
-                                   HorizontalAlignment="Center"/>
-                        <TextBlock Grid.Column="2" Grid.ColumnSpan="2" Text="1.5"
-                                   FontFamily="{DynamicResource DdFontSans}" FontSize="9"
-                                   Foreground="{DynamicResource DdFg3}"
-                                   HorizontalAlignment="Center"/>
-                    </Grid>
+                    <TextBlock x:Name="DsLimitHint" Margin="0,5,0,0" TextWrapping="Wrap"
+                               FontFamily="{DynamicResource DdFontSans}" FontSize="11"
+                               Foreground="{DynamicResource DdFg3}"
+                               Text="Actuation point + downstroke sensitivity must not exceed 2.0 mm."/>
                 </StackPanel>
 
                 <!-- US slider — visible when RT on -->
@@ -404,11 +359,11 @@
                                  LostKeyboardFocus="ValueBox_LostFocus"
                                  GotKeyboardFocus="ValueBox_GotFocus"/>
                     </Grid>
-                    <Slider x:Name="UsSlider" Margin="0,8,0,0"
+                    <Slider IsMoveToPointEnabled="True" x:Name="UsSlider" Margin="0,8,0,0"
                             Minimum="0.1" Maximum="2.0"
                             SmallChange="0.1" LargeChange="0.5"
                             TickFrequency="0.1"
-                            TickPlacement="BottomRight"
+                            TickPlacement="BottomRight" IsSnapToTickEnabled="True"
                             AutomationProperties.Name="Rapid Trigger up sensitivity in millimetres"
                             ValueChanged="UsSlider_ValueChanged"/>
                     <!-- Tick labels: 0.5, 1.0, 1.5 — same layout as DS. -->
@@ -459,9 +414,9 @@
                                    VerticalAlignment="Center"
                                    Text="—"/>
                     </Grid>
-                    <Slider x:Name="TopDzSlider" Margin="0,8,0,0"
-                            Minimum="0" Maximum="1.27"
-                            SmallChange="0.01" LargeChange="0.1"
+                    <Slider IsMoveToPointEnabled="True" x:Name="TopDzSlider" Margin="0,8,0,0"
+                            Minimum="0" Maximum="1.2"
+                            SmallChange="0.1" LargeChange="0.1" TickFrequency="0.1" IsSnapToTickEnabled="True"
                             AutomationProperties.Name="Top dead zone in millimetres"
                             ValueChanged="TopDzSlider_ValueChanged"/>
                     <Grid Margin="0,10,0,0">
@@ -481,13 +436,13 @@
                                    VerticalAlignment="Center"
                                    Text="—"/>
                     </Grid>
-                    <Slider x:Name="BottomDzSlider" Margin="0,8,0,0"
-                            Minimum="0" Maximum="1.27"
-                            SmallChange="0.01" LargeChange="0.1"
+                    <Slider IsMoveToPointEnabled="True" x:Name="BottomDzSlider" Margin="0,8,0,0"
+                            Minimum="0" Maximum="1.2"
+                            SmallChange="0.1" LargeChange="0.1" TickFrequency="0.1" IsSnapToTickEnabled="True"
                             AutomationProperties.Name="Bottom dead zone in millimetres"
                             ValueChanged="BottomDzSlider_ValueChanged"/>
                     <TextBlock x:Name="DeadZoneHint" Margin="0,8,0,0"
-                               Text="Below 0.10 mm, a slight finger tremor can register as a press."
+                               Text="Below 0.1 mm, a slight finger tremor can register as a press."
                                TextWrapping="Wrap"
                                FontFamily="{DynamicResource DdFontSans}"
                                FontSize="{DynamicResource DdFsSm}"
@@ -509,7 +464,7 @@
                         AutomationProperties.Name="Reset selected key actuation point to 2.0 millimetres default"
                         Click="ResetButton_Click"/>
 
-                <TextBlock Text="Changes apply live. Use Sync to Keyboard on the canvas to push to firmware."
+                <TextBlock Text="Changes are local only. Use Save to local profile below to confirm them. No USB reports are sent."
                            FontFamily="{DynamicResource DdFontSans}"
                            FontSize="10"
                            Foreground="{DynamicResource DdFg3}"
@@ -517,6 +472,5 @@
                            Margin="0,16,0,0"/>
                 </StackPanel>
             </StackPanel>
-        </ScrollViewer>
     </Border>
 </UserControl>

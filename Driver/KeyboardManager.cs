@@ -1,4 +1,4 @@
-﻿using HidSharp;
+using HidSharp;
 
 namespace Driver;
 
@@ -181,239 +181,37 @@ public sealed class KeyboardManager : IDisposable
 
     private static KeyboardWithSpecs? FindKeyboardCore(IGen2WebHidTransport? webHidTransport, KeyboardManager owner)
     {
-        DebugLogger.Log("FindKeyboard() called");
-
-        var allDevices = DeviceList.Local.GetHidDevices().ToList();
-        var matched = allDevices.Where(IsDrunkDeerKeyboard).ToList();
-        DebugLogger.Log($"  Enumerated {allDevices.Count} HID devices total, {matched.Count} pass DrunkDeer filter");
-
-        foreach (var d in matched)
+        A75Safety.ClearApproval();
+        if (!A75Safety.DetectEnabled) return null;
+        var candidates = DeviceList.Local.GetHidDevices().Where(A75Safety.Matches).ToList();
+        if (candidates.Count != 1)
         {
-            LogDeviceMetadata(d, prefix: "  matched ");
+            DebugLogger.Log($"A75 Lab: expected one matching vendor interface; found {candidates.Count}.");
+            return null;
         }
-
-        foreach (var device in matched)
+        var device = candidates[0];
+        try
         {
-            var isKnownPid = DrunkDeerKeyboards.Any(k => k.VendorId == device.VendorID && k.ProductId == device.ProductID);
-            var pidTag = isKnownPid ? "" : " [UNKNOWN PID — new firmware revision?]";
-
-            LogReportDescriptor(device);
-
-            // beta.22 disconnect fix: if we already have a registered
-            // Gen2WebHidChannel for this device path, prefer the WebHID
-            // re-probe path immediately. The standard HidSharp probe
-            // (`stream.Open()` → write IDENTITY_PACKET → read) and the
-            // HidD_SetOutputReport path both consistently fail for OEM
-            // hardware (VID 0x19F5) and waste 5+ seconds running through
-            // every alt-probe before we'd reach the WebHID branch at
-            // line 235 — and that branch can silently be skipped if
-            // `webHidTransport.IsReady` flips between scans. Going
-            // straight to TryGen2WebHidDetection when we know the
-            // channel works is both faster AND more reliable.
-            var existingGen2Channel = HidDeviceExtensions.TryGetGen2Channel(device);
-            if (existingGen2Channel is Gen2WebHidChannel
-                && webHidTransport is not null
-                && webHidTransport.IsReady
-                && webHidTransport.IsWebHidApiAvailable)
+            using var stream = device.Open();
+            stream.ReadTimeout = 1500;
+            var raw = stream.WritePacket(Packets.IDENTITY_PACKET);
+            if (raw.Length != 63 || raw[0] != 0xa0 || raw[1] != 2 || raw[2] != 0 ||
+                raw[4] != 0x0b || raw[5] != 4 || raw[6] != 1)
             {
-                DebugLogger.Log($"  Gen2WebHidChannel already registered for PID=0x{device.ProductID:x4} path — preferring WebHID re-probe (skipping standard HidStream + HidD probes)");
-                var rescanSpecs = TryGen2WebHidDetection(device, webHidTransport);
-                if (rescanSpecs is not null)
-                {
-                    DebugLogger.Log($"  Selected (gen-2 WebHID re-probe) PID=0x{device.ProductID:x4}");
-                    return (device, rescanSpecs);
-                }
-                DebugLogger.Log($"  Gen2WebHidChannel re-probe returned null — falling through to standard probe sequence");
+                DebugLogger.Log("A75 Lab: unexpected identity response; blocked.");
+                return null;
             }
-
-            // beta.25: OEM gen-2 hardware (VID 0x19F5) MUST go through
-            // WebHID — every other transport (HidSharp stream.Open,
-            // Gen2KeyboardChannel HidD_SetOutputReport, the diagnostic
-            // alt-probes) opens a real read handle on mi_01, and on the
-            // beta.24 user's machine those handles put Windows + Chrome
-            // into a state where Chrome WebHID can no longer enumerate
-            // mi_01 as a HID device — the picker returns a merged kbd/
-            // mouse/tablet device WITHOUT the vendor data interface, and
-            // every sendReport then fails with "Failed to write the
-            // report". Compare beta.21 (mi_01 not pre-opened — picker
-            // returned just the vendor interface, worked) vs beta.22+
-            // (mi_01 pre-opened — picker returned merged device, broken).
-            // For OEM hardware we KNOW the standard paths can't reach
-            // the firmware, so there's no point trying — skip straight
-            // to WebHID and leave mi_01 untouched.
-            if (device.VendorID == 0x19F5)
+            var specs = new KeyboardSpecs(raw);
+            DebugLogger.Log($"A75 Lab identity: Type={specs.KeyboardType} FW=0x{specs.FirmwareVersionNumeric:X4} precision={specs.GetCapabilities().Precision}");
+            if (!A75Safety.LiveEnabled || !A75Safety.ApprovedFirmware(specs.KeyboardType, specs.FirmwareVersionNumeric))
             {
-                if (webHidTransport is not null && webHidTransport.IsReady && webHidTransport.IsWebHidApiAvailable)
-                {
-                    var webHidSpecsEarly = TryGen2WebHidDetection(device, webHidTransport);
-                    if (webHidSpecsEarly is not null)
-                    {
-                        return (device, webHidSpecsEarly);
-                    }
-                    DebugLogger.Log($"  WebHID consent needed for VID=0x{device.VendorID:x4} PID=0x{device.ProductID:x4} — signalling UI (OEM gen-2 path; skipping standard + alt-probes to leave mi_01 free for Chromium enumeration)");
-                    try { owner.Gen2WebHidConsentNeeded?.Invoke(device.VendorID, device.ProductID); } catch { }
-                }
-                else
-                {
-                    var whyEarly = webHidTransport is null ? "no transport"
-                                 : !webHidTransport.IsReady ? "transport not ready"
-                                 : "navigator.hid unavailable in WebView2";
-                    DebugLogger.Log($"  Skipping WebHID detection for VID=0x{device.VendorID:x4} PID=0x{device.ProductID:x4} — {whyEarly} (will retry on next refresh once transport is ready)");
-                }
-                continue;
+                DebugLogger.Log("A75 Lab: detection only, no configuration writes permitted.");
+                return null;
             }
-
-            bool needsAltProbes = false;
-            try
-            {
-                using (var stream = device.Open())
-                {
-                    // Longer read timeout for the identity probe. HidSharpCore's
-                    // default behaves like ~3 sec in the field; gen-2 firmware may
-                    // respond more slowly than gen-1 to the first packet after
-                    // device open, so allow more headroom before declaring timeout.
-                    try { stream.ReadTimeout = 5000; } catch { }
-                    var raw = stream.WritePacket(Packets.IDENTITY_PACKET);
-                    DebugLogger.Log($"  spec packet from PID=0x{device.ProductID:x4}{pidTag}: {raw.PacketToString()}");
-                    var specs = new KeyboardSpecs(raw);
-                    DebugLogger.Log($"    -> KeyboardType={specs.KeyboardType?.ToString() ?? "null"} Firmware={specs.FirmwareVersion} Compatible={specs.IsCompatible()} RTMatch={specs.RTMatch?.ToString() ?? "null"} AutoMatchMode={specs.AutoMatchMode?.ToString() ?? "null"} LWReplace={specs.LastWinReplace?.ToString() ?? "null"}");
-                    if (specs.IsCompatible())
-                    {
-                        var caps = specs.GetCapabilities();
-                        DebugLogger.Log($"    -> Capabilities: Tier={caps.Tier} Precision={caps.Precision} IsTooOld={caps.IsTooOld} Label=\"{caps.Label}\"");
-                        DebugLogger.Log($"  Selected PID=0x{device.ProductID:x4}");
-                        return (device, specs);
-                    }
-                    needsAltProbes = true;
-                }
-
-                // Standard probe via HidSharp failed. Before giving up on
-                // detection, try the gen-2 production path: HidD_SetOutputReport
-                // for writes + HidD_GetInputReport polling across zero-access
-                // sibling handles for reads. This is the same path Chrome's
-                // WebHID uses to talk to gen-2 firmware whose response
-                // interface is a Keyboard/Mouse collection blocked from
-                // normal user-mode read access. If detection succeeds, the
-                // Gen2KeyboardChannel stays registered so every subsequent
-                // WritePacket / WriteFullProfile call on a stream of this
-                // device is automatically routed through the same path.
-                var gen2Specs = TryGen2Detection(device, allDevices);
-                if (gen2Specs is not null)
-                {
-                    return (device, gen2Specs);
-                }
-
-                // Gen-2 HidD_SetOutputReport path also failed. Try the
-                // WebHID transport — only succeeds if Chrome/WebView2 has
-                // a previously-granted permission for this device. Silent
-                // first time; the consent dialog (driven by MainWindow on
-                // the Gen2WebHidConsentNeeded event below) gets the user
-                // through the one-time picker.
-                //
-                // beta.13: also require IsWebHidApiAvailable. The bridge now
-                // posts 'ready' even when navigator.hid is undefined (so we
-                // get a diagnostic signal), but actually calling
-                // requestDevice on such a transport would just time out.
-                if (webHidTransport is not null && webHidTransport.IsReady && webHidTransport.IsWebHidApiAvailable)
-                {
-                    var webHidSpecs = TryGen2WebHidDetection(device, webHidTransport);
-                    if (webHidSpecs is not null)
-                    {
-                        return (device, webHidSpecs);
-                    }
-                    // No saved permission. Signal the UI to prompt the user.
-                    // We only emit this for the OEM-variant VIDs known to
-                    // need WebHID (0x19F5 today; extend the list if more
-                    // turn up). Don't spam the event for every gen-1 device
-                    // that happens to fail the standard probe transiently.
-                    if (device.VendorID == 0x19F5)
-                    {
-                        DebugLogger.Log($"  WebHID consent needed for VID=0x{device.VendorID:x4} PID=0x{device.ProductID:x4} — signalling UI");
-                        try { owner.Gen2WebHidConsentNeeded?.Invoke(device.VendorID, device.ProductID); } catch { }
-                    }
-                }
-                else if (device.VendorID == 0x19F5)
-                {
-                    var why = webHidTransport is null ? "no transport"
-                            : !webHidTransport.IsReady ? "transport not ready"
-                            : "navigator.hid unavailable in WebView2";
-                    DebugLogger.Log($"  Skipping WebHID detection for VID=0x{device.VendorID:x4} PID=0x{device.ProductID:x4} — {why}");
-                }
-
-                // Both standard and gen-2 detection failed. Outer using-scope
-                // has closed the HidSharp stream, so the device is free for
-                // the diagnostic alt-probes to reopen it fresh for each
-                // strategy. Wrapped in its own try-catch so any probe-side
-                // bug doesn't abort the rest of FindKeyboard (beta.4 shipped
-                // a crash here that prevented the app from even reaching its
-                // main window).
-                if (needsAltProbes)
-                {
-                    try { TryAlternativeIdentityProbes(device); }
-                    catch (Exception probeEx)
-                    {
-                        DebugLogger.Log($"  PID=0x{device.ProductID:x4} alt-probes crashed — {probeEx.GetType().Name}: {probeEx.Message}");
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                DebugLogger.Log($"  PID=0x{device.ProductID:x4}{pidTag} ERROR: {ex.GetType().Name}: {ex.Message}");
-            }
+            A75Safety.Approve(device);
+            return (device, specs);
         }
-
-        // Probe sibling interfaces — any HID device that shares VID/PID with
-        // a matched candidate but didn't pass the filter (e.g. has 8-byte
-        // reports rather than 64+). Gen-2 firmware may split control commands
-        // and response notifications across different USB collections, where
-        // we'd otherwise miss the response interface entirely.
-        //
-        // Critical ordering: log ALL sibling metadata + descriptors FIRST,
-        // then probe in a second pass. If a probe panics on a malformed
-        // interface (e.g. beta.4's IndexOutOfRangeException from zero-len
-        // output), we still get the topology snapshot in the log.
-        var matchedKeys = matched.Select(m => (m.VendorID, m.ProductID)).ToHashSet();
-        var siblings = allDevices
-            .Where(d => matchedKeys.Contains((d.VendorID, d.ProductID)) && !matched.Contains(d))
-            .ToList();
-        if (siblings.Count > 0)
-        {
-            DebugLogger.Log($"  {siblings.Count} sibling interface(s) of matched VID/PIDs — logging all metadata + descriptors first, then probing:");
-            foreach (var sib in siblings)
-            {
-                LogDeviceMetadata(sib, prefix: "  sibling ");
-                LogReportDescriptor(sib);
-            }
-            foreach (var sib in siblings)
-            {
-                int sibOut = -1;
-                try { sibOut = sib.GetMaxOutputReportLength(); } catch { }
-                if (sibOut < 64)
-                {
-                    DebugLogger.Log($"  sibling PID=0x{sib.ProductID:x4} path-tail={DevicePathTail(sib)} OutLen={sibOut} — skipping write probes (cannot send 64-byte commands)");
-                    continue;
-                }
-                DebugLogger.Log($"  sibling PID=0x{sib.ProductID:x4} path-tail={DevicePathTail(sib)} OutLen={sibOut} — running alt-probes");
-                try { TryAlternativeIdentityProbes(sib); }
-                catch (Exception ex)
-                {
-                    DebugLogger.Log($"  sibling probe crashed — {ex.GetType().Name}: {ex.Message}");
-                }
-            }
-        }
-
-        // Always dump the full HID inventory when probing failed (no
-        // throttling on this diagnostic build). Helps spot devices the
-        // filter might have wrongly excluded and gives a complete topology
-        // snapshot for the maintainer reading the log.
-        DebugLogger.Log($"  Full HID inventory ({allDevices.Count} devices):");
-        foreach (var d in allDevices)
-        {
-            LogDeviceMetadata(d, prefix: "    ");
-        }
-
-        DebugLogger.Log("  No compatible keyboard found");
-        return null;
+        catch (Exception ex) { DebugLogger.Log($"A75 Lab detection failed: {ex.Message}"); return null; }
     }
 
     // Logs everything HidSharp will tell us about a single HID device — VID/PID,

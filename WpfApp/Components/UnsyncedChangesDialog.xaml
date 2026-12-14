@@ -36,7 +36,7 @@
                         <Image Source="/Resources/drunkdeer-control-logo.png" Width="20" Height="20"
                                Margin="0,0,10,0"
                                RenderOptions.BitmapScalingMode="HighQuality"/>
-                        <TextBlock Text="UNSYNCED CHANGES" FontSize="{StaticResource DdFsBase}" FontWeight="SemiBold"
+                        <TextBlock Text="LOCAL CHANGES" FontSize="{StaticResource DdFsBase}" FontWeight="SemiBold"
                                    Foreground="{StaticResource DdFg2}" VerticalAlignment="Center"/>
                     </StackPanel>
                     <Button Grid.Column="2" Click="CloseButton_Click"
@@ -57,7 +57,7 @@
 
                 <!-- Lead -->
                 <StackPanel Grid.Row="0" Margin="0,0,0,12">
-                    <TextBlock Name="HeaderTitle" Text="You have unsynced changes"
+                    <TextBlock Name="HeaderTitle" Text="Confirm local changes"
                                FontSize="{StaticResource DdFsXl}" FontWeight="SemiBold"
                                Foreground="{StaticResource DdFg1}"/>
                     <TextBlock Name="HeaderSubtitle" Text=""
@@ -76,7 +76,7 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <Button Grid.Column="1" Name="StayButton"
-                            Content="Stay on this profile"
+                            Content="Stay"
                             Click="StayButton_Click"
                             Style="{StaticResource GlassSubtleBtn}" Margin="0,0,8,0"
                             IsCancel="True"/>
@@ -85,7 +85,7 @@
                             Click="DiscardButton_Click"
                             Style="{StaticResource GlassSubtleBtn}" Margin="0,0,8,0"/>
                     <Button Grid.Column="3" Name="PushButton"
-                            Content="Push and switch"
+                            Content="Save and switch"
                             Click="PushButton_Click"
                             Style="{StaticResource GlassPillBtn}" IsDefault="True"/>
                 </Grid>
