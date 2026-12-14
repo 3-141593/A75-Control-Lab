@@ -197,8 +197,8 @@ namespace WpfApp
             // Stamp the version footer immediately and kick off the update check.
             // The check runs on the thread pool with a 5s timeout and never throws;
             // ApplyUpdateInfo handles success/failure uniformly.
-            VersionFooter.Text = A75RgbTrial.Enabled ? "A75 Control Lab v1.0 RC8" : "A75 Control Lab v1.0 RC8 (offline)";
-            SidebarVersionLabel.Text = A75RgbTrial.Enabled ? "v1.0 RC8" : "v1.0 RC8 offline";
+            VersionFooter.Text = A75RgbTrial.Enabled ? "A75 Control Lab v1.0 RC9" : "A75 Control Lab v1.0 RC9 (offline)";
+            SidebarVersionLabel.Text = A75RgbTrial.Enabled ? "v1.0 RC9" : "v1.0 RC9 offline";
             TriggerUpdateCheck();
 
             // The app usually lives in the tray for days: re-check periodically

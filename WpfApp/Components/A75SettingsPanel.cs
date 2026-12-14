@@ -54,7 +54,7 @@ internal sealed class A75SettingsPanel : UserControl
         Grid.SetRow(nav,1);root.Children.Add(nav);
         var scroll=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Content=body,MinHeight=295,MaxHeight=430};Grid.SetRow(scroll,1);Grid.SetColumn(scroll,1);root.Children.Add(scroll);
         var footer=new DockPanel {Margin=new Thickness(0,12,0,0)};Grid.SetRow(footer,2);Grid.SetColumnSpan(footer,2);
-        var closeButton=MakeButton("Done",close);DockPanel.SetDock(closeButton,Dock.Right);footer.Children.Add(closeButton);footer.Children.Add(Text("A75 Control Lab · v1.0 RC8 · Settings save automatically",11));root.Children.Add(footer);
+        var closeButton=MakeButton("Done",close);DockPanel.SetDock(closeButton,Dock.Right);footer.Children.Add(closeButton);footer.Children.Add(Text("A75 Control Lab · v1.0 RC9 · Settings save automatically",11));root.Children.Add(footer);
         nav.SelectionChanged+=(_,_)=>{if(nav.SelectedIndex<0)return;Populate(nav.SelectedIndex);scroll.ScrollToTop();};Content=root;nav.SelectedIndex=0;
     }
     private void Tell(string text,bool warning=false)
