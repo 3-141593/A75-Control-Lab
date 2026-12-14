@@ -254,7 +254,7 @@ dotnet run --project WpfApp/WpfApp.csproj -- --firmware-too-old-demo 0x0012 --no
 ### NuGet Packages
 - **HidSharpCore 1.2.1.1**: USB HID device communication
 - **MaterialDesignThemes.Wpf 5.1.0**: Modern UI components
-- **DK.WshRuntime 4.1.3**: Windows shortcut creation
+- **Windows startup registration**: built-in Microsoft.Win32.Registry API (no shortcut package)
 - **Microsoft.Extensions.DependencyInjection**: DI container
 
 ---
