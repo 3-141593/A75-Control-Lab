@@ -15,7 +15,7 @@
 
 A75 Control Lab is an unofficial fork of [svumo/DrunkDeer-Control](https://github.com/svumo/DrunkDeer-Control), tailored specifically to the original A75. It combines a unified dark keyboard editor with locally saved profiles and automatic switching by hotkey or foreground application.
 
-> **Original A75 only.** This project is not affiliated with DrunkDeer. The current source is **v1.0.0-rc.9**, a release candidate. Core functionality has been tested on the development keyboard. The newly expanded remapping destinations, including multimedia keys, require final hardware verification. Other firmware versions and configurations are not supported. Do not flash or downgrade your keyboard just to use this utility.
+> **Original A75 only.** This project is not affiliated with DrunkDeer. The current release is **v1.0.0-rc.9.1**, a release candidate. Core functionality, including multimedia remapping, has been tested on the development keyboard. Not every remapping destination and combination has been individually verified. Other firmware versions and configurations are not supported. Do not flash or downgrade your keyboard just to use this utility.
 
 <p align="center">
   <img src="docs/screenshots/performance.png" alt="A75 Control Lab performance editor with per-key actuation and Rapid Trigger sensitivity" width="100%" />
@@ -52,6 +52,7 @@ Choose built-in effects or paint individual keys in Custom light mode. Keep ligh
 | Firmware | **0.039** / `0x0027` |
 | USB identity | `352D:2383` in Windows mode; model type 75 |
 | OS | Windows 10/11, x64 |
+| Runtime | .NET 10 Desktop Runtime (Windows x64) |
 
 A75 Pro, A75 Ultra, A75 Master and other DrunkDeer keyboards are not supported by this fork. Upstream code and reference documents for other models remain in the repository but do not imply compatibility. Device and firmware checks restrict hardware writes to the supported target.
 
@@ -59,29 +60,30 @@ A75 Pro, A75 Ultra, A75 Master and other DrunkDeer keyboards are not supported b
 
 ### Download a release
 
-If a Windows binary has been published in this fork's **Releases** section, download its Windows release ZIP, extract it to a permanent folder and run `A75 Control Lab.exe`. Keep all included files together. If no binary is available, use the source instructions below. The application is unofficial and unsigned; verify the release checksum and build from source if you prefer. Do not bypass a security warning without verifying the file.
+**Requirement:** Install the [.NET 10 Desktop Runtime (Windows x64)](https://dotnet.microsoft.com/download/dotnet/10.0) from Microsoft before launching the application. Choose the **Desktop Runtime**, not the ASP.NET Core Runtime. The .NET SDK is not required for running the published application.
+
+1. Download `A75-Control-Lab-v1.0-RC9.1-Windows-x64.zip` from this fork's [Releases](../../releases) section.
+2. Extract the ZIP to a permanent folder. Keep all included DLLs, configuration files and license notices together.
+3. Close the official DrunkDeer driver and any running A75 Control Lab instance.
+4. Launch `A75 Control Lab.exe`.
+
+The release is framework-dependent: the .NET runtime is installed separately rather than bundled with the executable. The application is unofficial and unsigned; verify the release checksum and build from source if you prefer. Do not bypass a security warning without verifying the file.
 
 ### Build from source
 
 Install the official [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) on Windows and obtain the source using **Code → Download ZIP** or by cloning this fork. NuGet restore requires internet access.
 
-1. Exit the official DrunkDeer driver and any running A75 Control Lab instance.
-2. Extract the full source archive, then double-click `Build-and-Run.cmd`. It runs regression tests and publishes the application before launching it. If tests or building fail, it stops.
-3. On subsequent launches, use `Run.cmd` or `A75Lab/build/A75 Control Lab.exe`.
-4. For editing without USB writes, use `Run-Offline.cmd` after building.
-
-<details>
-<summary>Build manually (PowerShell)</summary>
-
-From the repository root:
+Exit the official DrunkDeer driver and any running A75 Control Lab instance. Extract the full source archive and open PowerShell in the repository root. Use the following commands to reproduce the framework-dependent release build (use a clean output directory):
 
 ```powershell
 dotnet test .\tests\Driver.Tests\DrunkDeer.Tests.csproj -c Release
-dotnet publish .\WpfApp\WpfApp.csproj -c Release -r win-x64 --self-contained true -o .\A75Lab\build
+dotnet publish .\WpfApp\WpfApp.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=false -p:IncludeAllContentForSelfExtract=false -o .\A75Lab\build
+Copy-Item LICENSE, THIRD-PARTY-NOTICES.md, ThirdPartyLicenses -Destination .\A75Lab\build -Recurse -Force
 ```
 
-Do not launch the build if either command fails. For development in Visual Studio 2026, open `DrunkDeerDriver.sln`, set `WpfApp` as the startup project and use Ctrl+F5 for incremental builds. See [START-HERE.txt](START-HERE.txt) for additional information.
-</details>
+Stop if tests, publishing or license copying fails. Launch `A75Lab/build/A75 Control Lab.exe` after a successful build, or use `Run.cmd`. For editing without USB writes, use `Run-Offline.cmd` after building. The legacy `Build-and-Run.cmd` helper may still produce a self-contained build; use the commands above when preparing a distributable release.
+
+For development in Visual Studio 2026, open `DrunkDeerDriver.sln`, set `WpfApp` as the startup project and use Ctrl+F5 for incremental builds. See [START-HERE.txt](START-HERE.txt) for additional information.
 
 ## Using the app
 
@@ -115,7 +117,7 @@ The synchronization cache reflects **successfully transmitted packets**, not ind
 - Rapid Trigger is global on this target; individual RT-off is not supported. Downstroke sensitivity is limited by the remaining configured travel: actuation point + downstroke sensitivity must normally be at most 2.0 mm. At AP 2.0 mm the captured firmware format uses a special 0.01 mm floor. This floor is not RT-off.
 - Last Win and RDT support one distinct letter-key pair per profile; the paired keys must retain their normal Default mappings. Multiple pairs are not validated.
 - Additional physical Fn/Fn2 destinations are experimental and excluded from unattended full-profile switching. Some combinations can change USB OS mode or trigger a reset.
-- Newly unlocked navigation/modifier remaps use captured table positions and standard entry formats; physical behavior still needs testing. The Large keys and Modifiers menus include App/Menu, ISO/non-US keyboard usages and Right Ctrl. Seven multimedia destinations use captured original-A75 firmware commands; physical behavior of these new assignments still needs testing.
+- Navigation/modifier remaps use captured table positions and standard entry formats. The Large keys and Modifiers menus include App/Menu, ISO/non-US keyboard usages and Right Ctrl. Seven multimedia destinations use captured original-A75 firmware commands. Not every destination and key combination has been individually verified.
 - Turbo Mode, native mode-function remapping and volume-knob customization are not supported. The End key performance-slot discrepancy (99 vs 100) remains unresolved.
 - Do not use the official driver concurrently. Tracking or configuration can fail if another application accesses the same HID interface.
 - USB writes are not atomic. An interrupted operation can leave partially applied settings; failures disable automatic switching for the session. No firmware flashing or automatic upstream updates are provided.
@@ -124,6 +126,7 @@ The synchronization cache reflects **successfully transmitted packets**, not ind
 
 | Problem | Suggested action |
 | --- | --- |
+| Application asks for .NET or fails to launch | Install the .NET 10 Desktop Runtime (Windows x64) and ensure all extracted release files remain together. |
 | Keyboard not detected | Confirm original A75, Windows USB mode and firmware 0.039. Exit other drivers and reconnect. |
 | Profile not applied as expected | Use the refresh icon to force resynchronization; ensure you saved the intended profile. |
 | Switching seems slow | Try the optional faster switching setting; revert if it becomes unreliable. |
@@ -135,6 +138,6 @@ Back up your original settings and profiles before making changes. For bug repor
 
 ## Credits & license
 
-Based on [DrunkDeer Control by svumo](https://github.com/svumo/DrunkDeer-Control). Thanks to the upstream maintainers and contributors for the original application and protocol research. The original copyright and [MIT license](LICENSE) are retained.
+Based on [DrunkDeer Control by svumo](https://github.com/svumo/DrunkDeer-Control). Thanks to the upstream maintainers and contributors for the original application and protocol research. The original copyright and [MIT license](LICENSE) are retained. Third-party components remain subject to their respective licenses. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and [ThirdPartyLicenses/](ThirdPartyLicenses/) for the accompanying license and notice texts.
 
 This is an independent community project, provided as-is without warranty.

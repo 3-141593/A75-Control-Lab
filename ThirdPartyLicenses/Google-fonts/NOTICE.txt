@@ -1,0 +1,12 @@
+Roboto and Roboto Condensed (legacy font families)
+Copyright 2011 Google Inc. All Rights Reserved.
+Noto Sans (legacy font family)
+Copyright 2012 Google Inc. All Rights Reserved.
+
+The legacy font families are included as resources of MaterialDesignThemes 5.4.0.
+Apache License, Version 2.0: see Apache-2.0.txt.
+The application does not separately modify or distribute font files.
+Sources:
+https://opensource.googleblog.com/2015/05/roboto-googles-signature-font-is-now.html
+https://github.com/googlefonts/roboto-2
+https://github.com/MaterialDesignInXAML/MaterialDesignInXamlToolkit/tree/14223ece627401f4e987fdd4ba2b1ac5674977ff/src/MaterialDesignThemes.Wpf/Resources

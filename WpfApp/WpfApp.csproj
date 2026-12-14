@@ -21,34 +21,16 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <None Remove="Resources\anticlockwise-downwards-and-upwards-open-circle-arrows_1f504.ico" />
-    <None Remove="Resources\anticlockwise-downwards-and-upwards-open-circle-arrows_1f504.png" />
-    <None Remove="Resources\white-left-pointing-backhand-index_1f448.ico" />
-    <None Remove="Resources\white-left-pointing-backhand-index_1f448.png" />
-    <None Remove="Resources\white-right-pointing-backhand-index_1f449.ico" />
-    <None Remove="Resources\white-right-pointing-backhand-index_1f449.png" />
-  </ItemGroup>
-
-  <ItemGroup>
      <!-- COMReference removed for .NET 8+ compatibility -->
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="Resources\anticlockwise-downwards-and-upwards-open-circle-arrows_1f504.png">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
     <EmbeddedResource Include="Resources\Sounds\Confirmation.wav" LogicalName="A75.Confirmation.wav" />
     <Resource Include="Resources\drunkdeer-control-logo.ico" />
     <Resource Include="Resources\drunkdeer-control-logo.png" />
     <Resource Include="Resources\Presets\FPS.json" />
     <Resource Include="Resources\Presets\Valorant.json" />
     <Resource Include="Resources\Presets\Typing.json" />
-    <Content Include="Resources\white-left-pointing-backhand-index_1f448.png">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-    <Content Include="Resources\white-right-pointing-backhand-index_1f449.png">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
   </ItemGroup>
 
   <ItemGroup>
