@@ -10,16 +10,16 @@
     <img src="https://img.shields.io/badge/firmware-0.039-6C419A?style=flat-square" alt="Firmware 0.039" />
     <img src="https://img.shields.io/badge/license-MIT-6C419A?style=flat-square" alt="MIT" />
   </p>
-  <p><a href="#installation">Installation</a> · <a href="#features">Features</a> · <a href="#compatibility">Compatibility</a> · <a href="#known-limitations">Known limitations</a></p>
+  <p><a href="../../releases"><b>Download for Windows</b></a> · <a href="#features">Features</a> · <a href="#installation">Installation</a> · <a href="#compatibility">Compatibility</a> · <a href="#known-limitations">Known limitations</a></p>
 </div>
 
 A75 Control Lab is an unofficial fork of [svumo/DrunkDeer-Control](https://github.com/svumo/DrunkDeer-Control), tailored specifically to the original A75. It combines a unified dark keyboard editor with locally saved profiles and automatic switching by hotkey or foreground application.
 
-> **Original A75 only.** This project is not affiliated with DrunkDeer. The current source is **v1.0.0-rc.9**, a release candidate. Hardware behavior has been tested on the development keyboard; other firmware versions and configurations are not guaranteed. Do not flash or downgrade your keyboard just to use this utility.
+> **Original A75 only.** This project is not affiliated with DrunkDeer. The current source is **v1.0.0-rc.9**, a release candidate. Core functionality has been tested on the development keyboard. The newly expanded remapping destinations, including multimedia keys, require final hardware verification. Other firmware versions and configurations are not supported. Do not flash or downgrade your keyboard just to use this utility.
 
-<!-- SCREENSHOTS: Add docs/screenshots/performance.png and uncomment the next line.
-![Performance editor](docs/screenshots/performance.png)
--->
+<p align="center">
+  <img src="docs/screenshots/performance.png" alt="A75 Control Lab performance editor with per-key actuation and Rapid Trigger sensitivity" width="100%" />
+</p>
 
 ## Features
 
@@ -27,17 +27,22 @@ A75 Control Lab is an unofficial fork of [svumo/DrunkDeer-Control](https://githu
 | --- | --- | --- |
 | Per-key actuation, 0.2–2.0 mm | Default, Fn and Fn2 layers | Sidebar and system-tray switching |
 | Global Rapid Trigger with per-key sensitivities | Standard RGB effects and custom per-key colours | Profile-specific hotkeys |
-| Last Win (SOCD) and Release Dual Trigger | Global or profile-specific lighting | Foreground application triggers |
-| Live analog travel visualization | Multi-key selection | Selective synchronization and optional faster switching |
+| Last Win (SOCD) and Release Dual Trigger | Navigation, modifiers and multimedia keys | Foreground application triggers |
+| Live analog travel visualization | Global or profile-specific lighting | Selective synchronization and optional faster switching |
 
-Other conveniences include dark settings, offline editing, startup registration, non-blocking profile notifications, a customizable sound library and missing-audio-file fallback.
+Other conveniences include multi-key selection, offline editing, startup registration, non-blocking profile notifications, a customizable sound library and missing-audio-file fallback.
 
-<!-- SCREENSHOTS: Once both files exist, uncomment this block.
-### Remapping and lighting
-| Remap | Lighting |
-| --- | --- |
-| ![Remap editor](docs/screenshots/remap.png) | ![Lighting editor](docs/screenshots/lighting.png) |
--->
+### Remapping
+
+Configure the Default, Fn and Fn2 layers, including standard keyboard, numpad, navigation, modifier and multimedia destinations. The seven multimedia actions are Volume Up, Volume Down, Previous Track, Next Track, Mute, Play/Pause and Stop.
+
+![Remap editor with multimedia destinations](docs/screenshots/remap.png)
+
+### RGB lighting
+
+Choose built-in effects or paint individual keys in Custom light mode. Keep lighting global across profiles or let each profile use its own saved configuration.
+
+![Custom RGB lighting editor](docs/screenshots/lighting.png)
 
 ## Compatibility
 
@@ -75,7 +80,7 @@ dotnet test .\tests\Driver.Tests\DrunkDeer.Tests.csproj -c Release
 dotnet publish .\WpfApp\WpfApp.csproj -c Release -r win-x64 --self-contained true -o .\A75Lab\build
 ```
 
-Do not launch the build if either command fails. See [START-HERE.txt](START-HERE.txt) for additional information.
+Do not launch the build if either command fails. For development in Visual Studio 2026, open `DrunkDeerDriver.sln`, set `WpfApp` as the startup project and use Ctrl+F5 for incremental builds. See [START-HERE.txt](START-HERE.txt) for additional information.
 </details>
 
 ## Using the app
@@ -86,10 +91,9 @@ Do not launch the build if either command fails. See [START-HERE.txt](START-HERE
 - **Profiles:** Click a saved profile, use its hotkey, or assign an executable in its three-dot menu. Automatic switching uses saved settings. The refresh icon beside PROFILES forces a complete synchronization.
 - **Settings:** Manage launch on startup, visual notifications, sound selection and notification duration. Open or import into the sound folder directly from the Notifications page. WAV, MP3, FLAC, Ogg Vorbis, AAC/M4A, WMA and AIFF are supported, subject to codec availability. Custom files are limited to 10 MB and playback to ten seconds.
 
-<!-- SCREENSHOTS: Add the file and uncomment this block if desired.
-### Settings
-![Notification settings](docs/screenshots/settings.png)
--->
+### Notification settings
+
+![Notification and custom sound settings](docs/screenshots/settings.png)
 
 ## Profile switching: what to expect
 
@@ -108,7 +112,7 @@ The synchronization cache reflects **successfully transmitted packets**, not ind
 
 ## Known limitations
 
-- Rapid Trigger is global on this target; individual RT-off is not supported. Downstroke sensitivity is limited by remaining configured travel, with a captured 0.01 mm floor at AP 2.0 mm. This floor is not RT-off.
+- Rapid Trigger is global on this target; individual RT-off is not supported. Downstroke sensitivity is limited by the remaining configured travel: actuation point + downstroke sensitivity must normally be at most 2.0 mm. At AP 2.0 mm the captured firmware format uses a special 0.01 mm floor. This floor is not RT-off.
 - Last Win and RDT support one distinct letter-key pair per profile; the paired keys must retain their normal Default mappings. Multiple pairs are not validated.
 - Additional physical Fn/Fn2 destinations are experimental and excluded from unattended full-profile switching. Some combinations can change USB OS mode or trigger a reset.
 - Newly unlocked navigation/modifier remaps use captured table positions and standard entry formats; physical behavior still needs testing. The Large keys and Modifiers menus include App/Menu, ISO/non-US keyboard usages and Right Ctrl. Seven multimedia destinations use captured original-A75 firmware commands; physical behavior of these new assignments still needs testing.
@@ -131,6 +135,6 @@ Back up your original settings and profiles before making changes. For bug repor
 
 ## Credits & license
 
-Based on [DrunkDeer Control by svumo](https://github.com/svumo/DrunkDeer-Control). Thanks to the upstream maintainers and contributors for the original application and protocol research. The original copyright and [MIT license](LICENSE) are retained. See the source and [release audit](RELEASE-CHECK.md) for development details.
+Based on [DrunkDeer Control by svumo](https://github.com/svumo/DrunkDeer-Control). Thanks to the upstream maintainers and contributors for the original application and protocol research. The original copyright and [MIT license](LICENSE) are retained.
 
 This is an independent community project, provided as-is without warranty.
