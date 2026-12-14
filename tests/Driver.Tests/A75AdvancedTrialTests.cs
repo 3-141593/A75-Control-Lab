@@ -34,6 +34,7 @@ public sealed class A75AdvancedTrialTests
         item.A75Draft!.Remaps[2*128+70]=89;
         var plan=A75AdvancedTrial.Plan(item,false);
         Assert.True(A75AdvancedTrial.IsPlan(plan));
+        Assert.Equal(plan.Select(Convert.ToHexString),A75RgbTrial.PreviewPerformance(item).Select(Convert.ToHexString));
         // The v0.18 performance builder preserves its established End mapping:
         // slot 99 is a gap and slot 100 is End. New captures have nondefault
         // values at slot 99; normalize only this known difference.

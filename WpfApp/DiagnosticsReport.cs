@@ -22,7 +22,22 @@ public static class DiagnosticsReport
         sb.AppendLine($"- App version: {appVer} ({Environment.Version}, {(Environment.Is64BitProcess ? "x64" : "x86")})");
         sb.AppendLine($"- Windows: {Environment.OSVersion.Version}");
 
-        if (keyboardManager?.KeyboardWithSpecs is not { } kb)
+        if (A75RgbTrial.Enabled)
+        {
+            var presence = A75Safety.ObservePresence();
+            sb.AppendLine($"- Keyboard: {A75Safety.DescribePresence(presence)}");
+            if (presence == A75Safety.Presence.Windows)
+            {
+                sb.AppendLine("- USB VID:PID: 0x352D:0x2383 (matching HID interface)");
+                sb.AppendLine("- Firmware: checked before each guarded transmission; presence alone is not verification.");
+            }
+            sb.AppendLine("- Transport: guarded original-A75 configuration path");
+        }
+        else if (!A75Safety.DetectEnabled)
+        {
+            sb.AppendLine("- Keyboard: offline mode (hardware access disabled)");
+        }
+        else if (keyboardManager?.KeyboardWithSpecs is not { } kb)
         {
             sb.AppendLine("- Keyboard: none connected");
         }
@@ -47,7 +62,8 @@ public static class DiagnosticsReport
             sb.AppendLine($"- Remap + LW/RDT pair writes: {remapState}");
         }
 
-        sb.AppendLine($"- Last push: {profileManager?.LastPushSummary ?? "none this session"}");
+        var lastPush = A75RgbTrial.Enabled ? A75RgbTrial.LastTransmissionSummary : profileManager?.LastPushSummary;
+        sb.AppendLine($"- Last push: {lastPush ?? "none this session"}");
         sb.AppendLine($"- Log file: {RedactUserPath(DebugLogger.LogPath)}");
         return sb.ToString();
     }

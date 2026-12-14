@@ -17,6 +17,18 @@ public sealed class A75FullProfileTests
         Assert.Equal(A75RgbTrial.Plan(draft).Select(x=>Convert.ToHexString(x)),plan[52..].Select(x=>Convert.ToHexString(x)));
         plan[10][2]=5;Assert.False(A75RgbTrial.IsFullProfilePlan(plan));
     }
+    [Theory]
+    [InlineData(false,10)]
+    [InlineData(true,52)]
+    public void PerformanceExportMatchesManualPlan(bool restoreOrdinaryTables,int count)
+    {
+        var item=Sample();item.A75Draft!.Remaps[2*128+43]=89;
+        var plan=A75RgbTrial.PreviewPerformance(item,restoreOrdinaryTables);
+        var expected=restoreOrdinaryTables?A75RgbTrial.PlanFullProfile(item,false):A75PerformanceTrial.Plan(item.Profile);
+        Assert.Equal(count,plan.Length);
+        Assert.Equal(expected.Select(Convert.ToHexString),plan.Select(Convert.ToHexString));
+        Assert.DoesNotContain(plan,p=>p[0]==0xae);
+    }
     [Fact] public void EmptyBundledLastWinPlaceholderIsNotPairData()
     {
         var item=Sample();

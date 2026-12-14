@@ -391,6 +391,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
 
     private void LoadFromActiveProfile(ProfileItem item)
     {
+        CloseDiagnostics();
         StopKeystrokeTracking();
         _loadingFromProfile = true;
         try
@@ -653,9 +654,18 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
         RefreshHeaderAndBanner();
     }
 
-    // Single source of truth for HeaderTitle.Text + ModelStatusBanner state.
-    // Reads the current keyboard from _keyboardManager (not _activeModel,
-    // because that was resolved at construction and is stale after a swap).
+    private A75Safety.Presence? _a75Presence;
+
+    // Use the same read-only HID observation as the main window. The guarded
+    // A75 transport intentionally does not register with KeyboardManager.
+    internal void SetA75Presence(A75Safety.Presence? presence)
+    {
+        _a75Presence=presence;
+        if(A75RgbTrial.Enabled)
+            HeaderTitle.Text=A75Safety.DescribePresence(presence);
+    }
+
+    // Legacy detection-mode banners remain driven by KeyboardManager.
     private void RefreshHeaderAndBanner()
     {
         var current = _keyboardManager?.KeyboardWithSpecs;
@@ -670,12 +680,15 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
         var deviceName = modelLabel is null ? "DrunkDeer keyboard" : $"DrunkDeer {modelLabel}";
         var fw = current?.Specs.FirmwareVersion;
         var fwText = !string.IsNullOrEmpty(fw) ? $" · firmware v{fw}" : "";
-        HeaderTitle.Text = current is not null
-            ? $"{deviceName}{fwText}"
+        HeaderTitle.Text = A75RgbTrial.Enabled
+            ? A75Safety.DescribePresence(_a75Presence)
+            : !A75Safety.DetectEnabled ? "DrunkDeer A75 · offline mode (local changes only)"
+            : current is not null ? $"{deviceName}{fwText}"
             : $"{deviceName} · no keyboard connected (changes won't sync)";
         EvaluateModelBanner(model);
         ModeStrip.SetLimitedBoard(current is { } lim && lim.Specs.IsReadOnly);
         LoadFromKeyboardButton.Visibility = current is { } lfk && lfk.Specs.IsReadOnly ? Visibility.Visible : Visibility.Collapsed;
+        HeaderActions.Visibility = LoadFromKeyboardButton.Visibility;
         RefreshUltraSettings(current);
         EvaluateFirmwareChangedBanner(current);
         EvaluateFirmwareTooOldDialog(current);
@@ -1571,6 +1584,8 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
     {
         if (SyncButton is null || SaveStatus is null || ApplyActuationTrialButton is null) return;
         SyncButton.Content = A75RgbTrial.Enabled ? "Save & apply" : "Save changes";
+        SyncButton.Style=(System.Windows.Style)FindResource(A75RgbTrial.Enabled?"A75EditorPrimaryButton":"A75EditorButton");
+        IdentifyPerformanceButton.IsEnabled=A75RgbTrial.Enabled;
         SyncButton.ToolTip = "Save the profile and apply to a connected keyboard; offline mode saves locally.";
         ApplyActuationTrialButton.Visibility = Visibility.Collapsed;
         SaveStatus.Text = HasUnsyncedChangesOnActive
@@ -3034,6 +3049,63 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
         catch(Exception ex){SaveStatus.Text=ex.Message;DebugLogger.Log("Performance apply failed: "+ex.Message); (Window.GetWindow(this) as MainWindow)?.ShowEditorBanner(ex.Message,true);}
     }
 
+    internal void CloseDiagnostics()
+    {
+        if(PerformanceDiagnostics is null)return;
+        PerformanceDiagnostics.Visibility=Visibility.Collapsed;
+        PerformanceDiagnostics.IsExpanded=false;
+    }
+
+    private void ToggleDiagnostics_Click(object sender,RoutedEventArgs e)
+    {
+        if(PerformanceDiagnostics.Visibility==Visibility.Visible)CloseDiagnostics();
+        else {PerformanceDiagnostics.IsExpanded=true;PerformanceDiagnostics.Visibility=Visibility.Visible;}
+    }
+
+    private void PerformanceDiagnostics_Collapsed(object sender,RoutedEventArgs e)
+    {
+        if(ReferenceEquals(e.OriginalSource,PerformanceDiagnostics))CloseDiagnostics();
+    }
+
+    private void IdentifyPerformance_Click(object sender,RoutedEventArgs e)
+    {
+        try {SaveStatus.Text=A75RgbTrial.Detect();}
+        catch(Exception ex){SaveStatus.Text=ex.Message;}
+    }
+
+    private void ExportPerformancePlan_Click(object sender,RoutedEventArgs e)
+    {
+        try
+        {
+            if(_profileManager is not { } pm || pm.CurrentIndex<0 || pm.CurrentIndex>=pm.Profiles.Count)
+                throw new InvalidOperationException("No active profile.");
+            // Edits already mirror to the working profile. Export only reads it;
+            // do not save, apply, open HID or alter the hardware session.
+            var item=WpfApp.Profile.A75EditorState.ForTransmission(pm.Profiles[pm.CurrentIndex]);
+            var plan=A75RgbTrial.PreviewPerformance(item,A75RgbTrial.AdvancedActive);
+            var dlg=new Microsoft.Win32.SaveFileDialog{FileName="A75-performance-plan.json",Filter="JSON (*.json)|*.json"};
+            if(dlg.ShowDialog(Window.GetWindow(this))!=true)return;
+            System.IO.File.WriteAllText(dlg.FileName,System.Text.Json.JsonSerializer.Serialize(new{
+                format="a75-performance-plan-v1",firmware="0x0027",reportId=4,
+                note="Manual Performance plan, including saved remaps when an advanced transition requires them. No lighting or USB writes.",
+                performance=plan.Select(x=>Convert.ToHexString(x)).ToArray()
+            },new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
+            SaveStatus.Text="Exported Performance packet plan. No USB writes.";
+        }
+        catch(Exception ex){SaveStatus.Text="Couldn't export Performance plan: "+ex.Message;}
+    }
+
+    private void ResetPerformanceDefaults_Click(object sender,RoutedEventArgs e)
+    {
+        if(System.Windows.MessageBox.Show(Window.GetWindow(this),"Reset all Performance keys to 2.0 mm, clear RT sensitivities and advanced pairs, and turn off RT, Last Win and RDT? Remap and Lighting will not change. No USB reports are sent until Save & apply.","Reset Performance",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+        _modeSettings.RapidTriggerEnabled=ModeStrip.RapidTriggerEnabled=false;
+        _modeSettings.LastWinEnabled=ModeStrip.LastWinEnabled=false;
+        _modeSettings.ReleaseDualTriggerEnabled=ModeStrip.ReleaseDualTriggerEnabled=false;
+        UpdateLwPairsBarVisibility();UpdateRdtPairsBarVisibility();
+        OnResetAllKeys(this,EventArgs.Empty);
+        SaveStatus.Text="Captured Performance defaults restored locally. No USB writes.";
+    }
+
     private void DownloadsButton_Click(object sender, RoutedEventArgs e)
     {
         try
@@ -3046,7 +3118,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"Couldn't open browser: {ex.Message}";
+            SaveStatus.Text = $"Couldn't open browser: {ex.Message}";
         }
     }
 
@@ -3056,12 +3128,12 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
         {
             var text = DiagnosticsReport.Build(_keyboardManager, _profileManager, TryResolveSettings());
             System.Windows.Clipboard.SetText(text);
-            StatusText.Text = "Diagnostics copied. Paste them into your bug report.";
+            SaveStatus.Text = "Diagnostics copied. Paste them into your bug report.";
         }
         catch (System.Runtime.InteropServices.ExternalException ex)
         {
             // Another app can hold the clipboard open briefly.
-            StatusText.Text = $"Couldn't copy diagnostics (clipboard busy): {ex.Message}";
+            SaveStatus.Text = $"Couldn't copy diagnostics (clipboard busy): {ex.Message}";
         }
     }
 
@@ -3081,7 +3153,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"Couldn't open log folder: {ex.Message}";
+            SaveStatus.Text = $"Couldn't open log folder: {ex.Message}";
         }
     }
 

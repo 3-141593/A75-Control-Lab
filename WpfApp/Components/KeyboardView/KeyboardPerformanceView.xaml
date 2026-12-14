@@ -67,49 +67,6 @@
                                ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=Text}"/>
                 </StackPanel>
                 <WrapPanel x:Name="HeaderActions" Grid.Column="1" VerticalAlignment="Center">
-                <Button x:Name="DownloadsButton"
-                        Content="Manual &amp; firmware"
-                        ToolTip="Opens drunkdeer.com/pages/downloads — official manuals and firmware updates for all DrunkDeer keyboards."
-                        Padding="12,8"
-                        Margin="0,0,8,0"
-                        VerticalAlignment="Center"
-                        FontFamily="{DynamicResource DdFontSans}"
-                        FontSize="11"
-                        Background="Transparent"
-                        BorderBrush="{DynamicResource DdBorderThin}"
-                        BorderThickness="1"
-                        Foreground="{DynamicResource DdFg2}"
-                        Cursor="Hand"
-                        Click="DownloadsButton_Click"/>
-                <Button x:Name="OpenLogButton"
-                        Content="Open log folder"
-                        ToolTip="Opens File Explorer with debug.log selected — drag it anywhere to share."
-                        Padding="12,8"
-                        Margin="0,0,8,0"
-                        VerticalAlignment="Center"
-                        FontFamily="{DynamicResource DdFontSans}"
-                        FontSize="11"
-                        Background="Transparent"
-                        BorderBrush="{DynamicResource DdBorderThin}"
-                        BorderThickness="1"
-                        Foreground="{DynamicResource DdFg2}"
-                        Cursor="Hand"
-                        Click="OpenLogButton_Click"/>
-                <Button x:Name="CopyDiagnosticsButton"
-                        Content="Copy diagnostics"
-                        ToolTip="Copies model, USB IDs, raw firmware version, support tier and the last sync to the clipboard, for bug reports."
-                        AutomationProperties.Name="Copy diagnostics to the clipboard"
-                        Padding="12,8"
-                        Margin="0,0,8,0"
-                        VerticalAlignment="Center"
-                        FontFamily="{DynamicResource DdFontSans}"
-                        FontSize="{DynamicResource DdFsSm}"
-                        Background="Transparent"
-                        BorderBrush="{DynamicResource DdBorderThin}"
-                        BorderThickness="1"
-                        Foreground="{DynamicResource DdFg2}"
-                        Cursor="Hand"
-                        Click="CopyDiagnosticsButton_Click"/>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <!-- OEM A75 Ultra only: copy the keyboard's key settings into this profile. -->
                     <Button x:Name="LoadFromKeyboardButton"
@@ -472,16 +429,36 @@
 
         <StackPanel Grid.Row="1" Margin="18,8,18,14">
             <WrapPanel>
-            <Button x:Name="SyncButton" Content="Save changes" Style="{StaticResource A75EditorButton}"
-                    HorizontalAlignment="Left" Padding="14,8" MinHeight="34"
-                    FontFamily="{DynamicResource DdFontSans}" FontSize="13" FontWeight="Medium"
+            <Button x:Name="SyncButton" Content="Save changes" Style="{StaticResource A75EditorPrimaryButton}"
+                    HorizontalAlignment="Left" MinHeight="34"
                     ToolTip="Save performance settings to this local profile. No USB reports are sent."
-                    Click="SyncButton_Click" Margin="0,0,8,0"/>
+                    Click="SyncButton_Click" Margin="0,0,7,6"/>
             <Button x:Name="ApplyActuationTrialButton" Content="Apply to keyboard" Style="{StaticResource A75EditorButton}"
                     Padding="14,8" MinHeight="34" Background="#6C419A" Foreground="#FFFFFF" BorderBrush="#B39DDB"
                     ToolTip="Apply actuation, Rapid Trigger or the supported advanced pair mode. Lighting is not changed."
                     Visibility="Collapsed" Click="ApplyActuationTrial_Click"/>
+            <Button Content="ⓘ" Style="{StaticResource A75EditorFooterButton}" MinWidth="34"
+                    ToolTip="Advanced diagnostics and packet export" AutomationProperties.Name="Advanced diagnostics"
+                    Click="ToggleDiagnostics_Click"/>
             </WrapPanel>
+            <Expander x:Name="PerformanceDiagnostics" IsExpanded="False" Visibility="Collapsed"
+                      Foreground="{DynamicResource DdFg1}" Collapsed="PerformanceDiagnostics_Collapsed">
+                <Expander.Header><TextBlock Style="{x:Null}" Text="Diagnostics" FontSize="13" Foreground="#AEB6BF"/></Expander.Header>
+                <WrapPanel>
+                    <Button x:Name="DownloadsButton" Content="Manual &amp; firmware" Style="{StaticResource A75EditorFooterButton}"
+                            ToolTip="Open the official DrunkDeer downloads page." Click="DownloadsButton_Click"/>
+                    <Button x:Name="OpenLogButton" Content="Open log folder" Style="{StaticResource A75EditorFooterButton}"
+                            ToolTip="Open File Explorer with debug.log selected." Click="OpenLogButton_Click"/>
+                    <Button x:Name="CopyDiagnosticsButton" Content="Copy diagnostics" Style="{StaticResource A75EditorFooterButton}"
+                            ToolTip="Copy HID connection status and the latest transmission." Click="CopyDiagnosticsButton_Click"/>
+                    <Button Content="Export packet plan JSON" Style="{StaticResource A75EditorFooterButton}"
+                            ToolTip="Export the Performance packet plan without sending it." Click="ExportPerformancePlan_Click"/>
+                    <Button x:Name="IdentifyPerformanceButton" Content="Identify keyboard" Style="{StaticResource A75EditorFooterButton}"
+                            ToolTip="Read keyboard type and firmware; unavailable in offline mode." Click="IdentifyPerformance_Click"/>
+                    <Button Content="Reset to captured defaults" Style="{StaticResource A75EditorFooterButton}"
+                            ToolTip="Reset Performance locally. Save &amp; apply is required to send changes." Click="ResetPerformanceDefaults_Click"/>
+                </WrapPanel>
+            </Expander>
             <TextBlock x:Name="SaveStatus" Text="Offline · No reports sent."
                        Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{DynamicResource DdFg3}" FontSize="12"/>
         </StackPanel>

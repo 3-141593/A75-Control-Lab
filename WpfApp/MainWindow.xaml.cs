@@ -1329,6 +1329,7 @@ namespace WpfApp
         // ===== Connection Status =====
         private DispatcherTimer? _a75PresenceTimer;
         private bool _a75PresenceBusy;
+        private A75Safety.Presence? _a75Presence;
         private async Task RefreshA75PresenceAsync()
         {
             if(_a75PresenceBusy || _shuttingDown)return;
@@ -1337,6 +1338,8 @@ namespace WpfApp
             {
                 var presence=await Task.Run(A75Safety.ObservePresence);
                 if(_shuttingDown)return;
+                _a75Presence=presence;
+                _keyboardView?.SetA75Presence(presence);
                 var (label,brush,badge)=presence switch
                 {
                     A75Safety.Presence.Windows => ("A75 connected", "DdSuccess", "HID detected"),
@@ -1539,6 +1542,7 @@ namespace WpfApp
         {
             if (_keyboardView is null) return;
             if (tab is not (TopTab.Keyboard or TopTab.Remap or TopTab.Lighting)) tab=TopTab.Keyboard;
+            _keyboardView.CloseDiagnostics();
             // Only the local editor is hosted here; the legacy RGB view is never enabled.
             if (_visibleA75Editor is not null)
             {
@@ -2586,6 +2590,7 @@ namespace WpfApp
                 view.RemapCaptureEnded += (_, _) => ResumeGlobalHotkeys();
                 PerfViewHost.Children.Add(view);
                 _keyboardView = view;
+                if(A75RgbTrial.Enabled) view.SetA75Presence(_a75Presence);
 
                 // RGB Lighting view — second top-level tab. Toggled via
                 // Visibility (not torn down) so keyboard-view state survives.

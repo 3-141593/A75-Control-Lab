@@ -45,7 +45,6 @@ internal sealed class A75ProtocolPreview : System.Windows.Controls.UserControl
     private readonly Slider brightness = new(){Style=null,Minimum=1,Maximum=10,IsMoveToPointEnabled=true,TickFrequency=1,IsSnapToTickEnabled=true,Width=205};
     private readonly Slider speed = new(){Style=null,Minimum=1,Maximum=10,IsMoveToPointEnabled=true,TickFrequency=1,IsSnapToTickEnabled=true,Width=205};
     private readonly TextBlock brightLabel=new(),speedLabel=new();
-    private StackPanel? trialActions;
     private readonly Expander diagnostics = new(){Header=Text("Diagnostics",13,Muted),Foreground=Ink,IsExpanded=false,Visibility=Visibility.Collapsed};
     internal void CloseDiagnostics()
     {
@@ -93,7 +92,7 @@ internal sealed class A75ProtocolPreview : System.Windows.Controls.UserControl
     private Button Btn(object label,Action action,bool primary=false)
     {
         var b=new Button{Style=buttonStyle,Content=label,Margin=new Thickness(0,0,7,6),MinHeight=34};
-        if(primary){b.Background=Primary;b.Foreground=White;b.BorderBrush=Accent;}
+        if(primary)b.Style=(Style)FindResource("A75EditorPrimaryButton");
         b.Click+=(_,_)=>{try{action();}catch(Exception ex){MessageBox.Show(Window.GetWindow(this),ex.Message,"A75 editor");}};
         return b;
     }
@@ -123,10 +122,15 @@ internal sealed class A75ProtocolPreview : System.Windows.Controls.UserControl
         diagnosticButton.ToolTip="Advanced diagnostics and packet export";
         System.Windows.Automation.AutomationProperties.SetName(diagnosticButton,"Advanced diagnostics");
         diagnosticButton.MinWidth=34;actions.Children.Add(diagnosticButton);
-        var tools=new StackPanel();var common=new WrapPanel();common.Children.Add(Btn("Export packet plan JSON",Export));
-        if(A75RgbTrial.Enabled)common.Children.Add(Btn("Identify keyboard",()=>SetText(status,A75RgbTrial.Detect(),Ink)));
-        tools.Children.Add(common);
-        if(A75RgbTrial.Enabled){trialActions=new StackPanel();var buttons=new WrapPanel();buttons.Children.Add(Btn("Reset to captured defaults",UseCapturedSettings));trialActions.Children.Add(buttons);tools.Children.Add(trialActions);trialActions.Visibility=Visibility.Collapsed;}
+        var tools=new WrapPanel();
+        tools.Children.Add(Btn("Manual & firmware",()=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://drunkdeer.com/pages/downloads"){UseShellExecute=true})));
+        tools.Children.Add(Btn("Open log folder",()=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe",$"/select,\"{DebugLogger.LogPath}\""){UseShellExecute=true})));
+        tools.Children.Add(Btn("Copy diagnostics",()=>{System.Windows.Clipboard.SetText(DiagnosticsReport.Build(null,null,null));SetText(status,"Diagnostics copied. Paste them into your bug report.",Muted);}));
+        tools.Children.Add(Btn("Export packet plan JSON",Export));
+        var identify=Btn("Identify keyboard",()=>SetText(status,A75RgbTrial.Detect(),Ink));
+        identify.IsEnabled=A75RgbTrial.Enabled;identify.ToolTip="Read keyboard type and firmware; unavailable in offline mode.";tools.Children.Add(identify);
+        var resetCaptured=Btn("Reset to captured defaults",UseCapturedSettings);
+        resetCaptured.ToolTip="Restore this tab's captured settings locally. Save & apply is still required to send changes.";tools.Children.Add(resetCaptured);
         diagnostics.Content=tools;footer.Children.Add(diagnostics);
         SetText(status,"No reports sent.",Muted);footer.Children.Add(status);
         var scroll=new ScrollViewer{Style=null,Content=content,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};root.Children.Add(scroll);
@@ -141,6 +145,11 @@ internal sealed class A75ProtocolPreview : System.Windows.Controls.UserControl
     }
     private void UseCapturedSettings()
     {
+        if(!lighting)
+        {
+            if(MessageBox.Show(Window.GetWindow(this),"Restore the captured remap baseline on all three layers? This removes local remap overrides. No USB reports are sent until Save & apply.","Reset remap",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+            draft.Remaps.Clear();Dirty();Refresh();SetText(status,"Captured remap baseline restored locally. No USB writes.",Muted);return;
+        }
         var d=A75RgbTrial.CapturedSettings(draft);ready=false;draft.Speed=d.Speed;draft.Brightness=d.Brightness;draft.BrightnessUiLevel=null;draft.Palette=d.Palette;speed.Value=A75SliderScale.SpeedToDisplay(d.Speed);brightness.Value=draft.DisplayBrightness();ready=true;Dirty();Refresh();SetText(status,"Captured defaults restored locally. No USB writes. This reset is optional.",Muted);
     }
     private void ApplyCurrentTab()
@@ -167,7 +176,7 @@ internal sealed class A75ProtocolPreview : System.Windows.Controls.UserControl
     private bool TryRgb(out int v){string h=hex.Text.Trim().TrimStart('#');v=0;return h.Length==6&&int.TryParse(h,NumberStyles.HexNumber,CultureInfo.InvariantCulture,out v);}
     private void ShowPage(bool isLighting)
     {
-        CloseDiagnostics();cancelDrag?.Invoke();cancelDrag=null;lighting=isLighting;if(hardwareApply!=null)hardwareApply.Visibility=Visibility.Visible;if(trialActions!=null)trialActions.Visibility=lighting?Visibility.Visible:Visibility.Collapsed;content.Children.Clear();keyButtons.Clear();layers.Clear();effects.Clear();palettes.Clear();fnTargets.Clear();
+        CloseDiagnostics();cancelDrag?.Invoke();cancelDrag=null;lighting=isLighting;if(hardwareApply!=null)hardwareApply.Visibility=Visibility.Visible;content.Children.Clear();keyButtons.Clear();layers.Clear();effects.Clear();palettes.Clear();fnTargets.Clear();
         // Reparent shared controls safely when switching pages.
         foreach(var item in new FrameworkElement[]{detail,selectionText,hex,swatch,brightness,speed,brightLabel,speedLabel})
             if(item.Parent is Panel p)p.Children.Remove(item);
@@ -303,39 +312,73 @@ internal sealed class A75ProtocolPreview : System.Windows.Controls.UserControl
             Canvas.SetLeft(b,Inset+k.X*Unit);Canvas.SetTop(b,Inset+k.Row*RowHeight);destCanvas.Children.Add(b);
         }
         dest.Children.Add(new Viewbox{Child=destCanvas,Stretch=System.Windows.Media.Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,HorizontalAlignment=HorizontalAlignment.Center,MaxWidth=780});
-        // Keep the physical keyboard picker and add explicit groups for all
-        // standard keyboard-page destinations, including non-ANSI keys.
-        var extra=new WrapPanel();
-        int[] largeUsages=[..Enumerable.Range(0x3a,12),0x29,0x2b,0x65,0x49,0x4d,0x4c,0x2a,
-            0x50,0x4f,0x52,0x51,0x28,0x4a,0x48,0x2c,0x39,0x46,0x4e,0x4b,0x32,0x64];
-        foreach(int u in largeUsages){int v=u;var b=Btn(UsageName(v),()=>Assign(v));b.ToolTip=$"Keyboard HID 0x{v:X2}";extra.Children.Add(b);}
+        // The supplemental destinations are arranged as familiar key clusters,
+        // rather than a single wrapping list of unrelated buttons.
+        var extra=new StackPanel();
+        extra.Children.Add(DestinationGroup("Function row",[[0x29,..Enumerable.Range(0x3a,12)]],52));
+        var largeClusters=new WrapPanel();
+        largeClusters.Children.Add(DestinationGroup("Navigation & system",[[0x46,0x48,0x65],[0x49,0x4a,0x4b],[0x4c,0x4d,0x4e]],78));
+        largeClusters.Children.Add(DestinationGroup("Arrow keys",[[0,0x52,0],[0x50,0x51,0x4f]],52));
+        largeClusters.Children.Add(DestinationGroup("Editing",[[0x2b,0x2a],[0x39,0x28],[0x2c,0]],100));
+        largeClusters.Children.Add(DestinationGroup("International",[[0x32],[0x64]],116));
+        extra.Children.Add(largeClusters);
         var modifiers=new WrapPanel();
-        foreach(int u in new[]{0xe0,0xe1,0xe2,0xe3,0xe4,0xe5,0xe6,-2,-3,0x47})
-        {
-            int v=u;var b=Btn(v==-2?"Fn":v==-3?"Fn2":UsageName(v),()=>Assign(v));
-            if(v is -2 or -3){b.IsEnabled=false;fnTargets.Add((v,b));System.Windows.Controls.ToolTipService.SetShowOnDisabled(b,true);}
-            else b.ToolTip=$"Keyboard HID 0x{v:X2}";
-            modifiers.Children.Add(b);
-        }
+        modifiers.Children.Add(DestinationGroup("Left modifiers",[[0xe0,0xe3,0xe2],[0xe1,0,0]],82));
+        modifiers.Children.Add(DestinationGroup("Right modifiers",[[0xe6,0xe4],[0xe5,0]],82));
+        modifiers.Children.Add(DestinationGroup("Layer keys",[[-2,-3]],82));
+        modifiers.Children.Add(DestinationGroup("Lock key",[[0x47]],90));
         var numPanel=new StackPanel();var numTitle=Text("Numpad — separate HID usages from the number row",14,Ink,true);numTitle.Margin=new Thickness(0,8,0,5);numPanel.Children.Add(numTitle);
         var num=new Grid{HorizontalAlignment=HorizontalAlignment.Left};for(int i=0;i<4;i++)num.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(90)});for(int i=0;i<5;i++)num.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
         int[][] rows=[[0x53,0x54,0x55,0x56],[0x5f,0x60,0x61,0x57],[0x5c,0x5d,0x5e],[0x59,0x5a,0x5b,0x58],[0x62,0x63]];
         for(int r=0;r<rows.Length;r++)for(int c=0;c<rows[r].Length;c++){int u=rows[r][c];int col=r==4&&c==1?2:c;var b=Btn(u==0x53?"Num Lock":UsageName(u).Replace("Num ",""),()=>Assign(u));b.Padding=new Thickness(4,7,4,7);if(u==0x53)b.FontSize=12;b.ToolTip=$"{UsageName(u)} · HID 0x{u:X2}";Grid.SetRow(b,r);Grid.SetColumn(b,col);if(r==4&&c==0)Grid.SetColumnSpan(b,2);if(r==1&&c==3||r==3&&c==3)Grid.SetRowSpan(b,2);num.Children.Add(b);}numPanel.Children.Add(num);
         var media=new WrapPanel();
-        foreach(int u in new[]{0x190,0x191,0x195,0x196,0x192,0x193,0x194})
-        {
-            int v=u;var b=Btn(UsageName(v),()=>Assign(v));b.ToolTip="Native multimedia key";media.Children.Add(b);
-        }
-        var categories=new WrapPanel();var categoryBody=new StackPanel();
+        media.Children.Add(DestinationGroup("Volume",[[0x191,0x192,0x190]],108));
+        media.Children.Add(DestinationGroup("Playback",[[0x195,0x193,0x194,0x196]],108));
+        var categories=new WrapPanel{Margin=new Thickness(0,12,0,0)};
+        var categoryBody=new StackPanel();
         var pages=new[]{("Keyboard",(UIElement)dest),("Numpad",(UIElement)numPanel),("Large keys",(UIElement)extra),("Modifiers",(UIElement)modifiers),("Multimedia",(UIElement)media)};
         var categoryButtons=new List<Button>();
-        void SelectCategory(int index){categoryBody.Children.Clear();categoryBody.Children.Add(pages[index].Item2);for(int i=0;i<categoryButtons.Count;i++)Highlight(categoryButtons[i],i==index);}
-        for(int i=0;i<pages.Length;i++){int n=i;var b=Btn(pages[i].Item1,()=>SelectCategory(n));categoryButtons.Add(b);categories.Children.Add(b);}
-        assignmentChoices.Children.Add(categories);assignmentChoices.Children.Add(categoryBody);targetPanel.Children.Add(assignmentChoices);SelectCategory(0);
+        void SelectCategory(int index)
+        {
+            categoryBody.Children.Clear();categoryBody.Children.Add(pages[index].Item2);
+            for(int i=0;i<categoryButtons.Count;i++)
+            {
+                var b=categoryButtons[i];bool active=i==index;
+                b.Background=active?Primary:Surface;b.Foreground=active?White:Muted;
+                b.BorderBrush=active?Accent:Line;b.BorderThickness=new Thickness(1);
+            }
+        }
+        for(int i=0;i<pages.Length;i++)
+        {
+            int n=i;var b=Btn(pages[i].Item1,()=>SelectCategory(n));b.FontWeight=FontWeights.SemiBold;b.Padding=new Thickness(14,8,14,8);categoryButtons.Add(b);categories.Children.Add(b);
+        }
+        assignmentChoices.Children.Add(categories);
+        assignmentChoices.Children.Add(new Border{Child=categoryBody,Background=Board,BorderBrush=Line,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(8),Padding=new Thickness(12),Margin=new Thickness(0,0,0,12)});
+        targetPanel.Children.Add(assignmentChoices);SelectCategory(0);
         var reset=new WrapPanel();reset.Children.Add(Btn("Restore selected key",()=>{if(A75RgbTrial.CanEditRemap(layer,slot)){draft.Remaps.Remove(layer*128+slot);Dirty();Refresh();}else SetText(status,"Selected key is protected; nothing to restore.",Muted);}));reset.Children.Add(Btn("Restore this layer",()=>{foreach(int i in draft.Remaps.Keys.Where(k=>k/128==layer).ToArray())draft.Remaps.Remove(i);Dirty();Refresh();}));reset.Children.Add(Btn("Remove additional Fn/Fn2 assignments",()=>{
             int count=draft.RemoveAdditionalFnAssignments();if(count>0){Dirty();Refresh();}
             SetText(status,$"Removed {count} additional Fn/Fn2 assignments locally. Save & apply to keep this cleanup. No USB writes.",Muted);
         }));targetPanel.Children.Add(reset);content.Children.Add(Card(targetPanel));
+    }
+    private FrameworkElement DestinationGroup(string title,int[][] rows,double width)
+    {
+        var group=new StackPanel{Margin=new Thickness(0,0,14,12)};
+        var heading=Text(title.ToUpperInvariant(),11,Muted,true);heading.Margin=new Thickness(0,0,0,7);group.Children.Add(heading);
+        var grid=new Grid{HorizontalAlignment=HorizontalAlignment.Left};
+        for(int c=0;c<rows.Max(r=>r.Length);c++)grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(width)});
+        for(int r=0;r<rows.Length;r++)grid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(47)});
+        for(int r=0;r<rows.Length;r++)for(int c=0;c<rows[r].Length;c++)
+        {
+            int v=rows[r][c];if(v==0)continue;
+            var label=v switch{-2=>"Fn",-3=>"Fn2",0x47=>"Scroll Lock",0x32=>"Non-US #",0x64=>"ISO \\ / |",0x65=>"App / Menu",_=>UsageName(v)};
+            var b=Btn(label,()=>Assign(v));b.Margin=new Thickness(0,0,5,5);b.Padding=new Thickness(3);b.FontSize=12;b.FontWeight=FontWeights.Medium;
+            b.Background=KeyBg;b.BorderBrush=Line;
+            if(v is -2 or -3){b.IsEnabled=false;fnTargets.Add((v,b));System.Windows.Controls.ToolTipService.SetShowOnDisabled(b,true);}
+            else b.ToolTip=A75CapturedProtocol.IsSupportedMediaUsage(v)?"Native multimedia key":$"{UsageName(v)} · Keyboard HID 0x{v:X2}";
+            Grid.SetRow(b,r);Grid.SetColumn(b,c);grid.Children.Add(b);
+        }
+        group.Children.Add(new Viewbox{Child=grid,Stretch=System.Windows.Media.Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,HorizontalAlignment=HorizontalAlignment.Left});
+        return group;
     }
     private void Assign(int usage)
     {

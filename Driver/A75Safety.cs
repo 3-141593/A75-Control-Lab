@@ -25,6 +25,17 @@ public static class A75Safety
         catch { return false; }
     }
     public enum Presence { Missing, Windows, Mac, Ambiguous, Unrecognized, Error }
+    // Presentation only: enumeration does not establish firmware compatibility.
+    public static string DescribePresence(Presence? presence) => presence switch
+    {
+        Presence.Windows => "A75 connected (HID detected)",
+        Presence.Mac => "Possible A75 Mac mode (use original Fn2 + W)",
+        Presence.Ambiguous => "Multiple A75 interfaces (writes blocked)",
+        Presence.Unrecognized => "A75 interface unrecognized (writes blocked)",
+        Presence.Error => "USB detection unavailable",
+        Presence.Missing => "No matching A75 interface detected",
+        _ => "Checking keyboard connection…"
+    };
     public static Presence ObservePresence()
     {
         try

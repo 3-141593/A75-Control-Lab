@@ -19,6 +19,11 @@ public static class A75RgbTrial
     private static string? cachedPath;
     private static long deviceEpoch, cachedEpoch = -1;
     private static bool watchDevices;
+    // Historical transmission result, not a claim about current connection or
+    // firmware readback. Covers manual tab applies and automatic profile sync.
+    private static string? lastTransmissionSummary;
+    public static string? LastTransmissionSummary => Volatile.Read(ref lastTransmissionSummary);
+
     // Any HID topology change is conservative grounds to discard cached state.
     public static void InvalidateConfigurationCache() => Interlocked.Increment(ref deviceEpoch);
     private static void WatchDevices()
@@ -193,6 +198,13 @@ public static class A75RgbTrial
         var rgb=includeLighting ? Plan(draft.Copy()) : Array.Empty<byte[]>();
         return performance.Concat(remap).Concat(rgb).ToArray();
     }
+    // Diagnostic export only: construct the same payloads as the manual
+    // Performance action without opening HID or changing the session cache.
+    public static byte[][] PreviewPerformance(ProfileItem item, bool restoreOrdinaryTables = false)
+    {
+        if(A75AdvancedTrial.Requested(item))return A75AdvancedTrial.Plan(item,includeLighting:false);
+        return restoreOrdinaryTables ? PlanFullProfile(item,includeLighting:false) : A75PerformanceTrial.Plan(item.Profile);
+    }
     public static int ApplyFullProfile(ProfileItem item, bool includeLighting = true, bool changesOnly = false, bool fastTiming = false)
     {
         lock(Sync)
@@ -342,10 +354,14 @@ public static class A75RgbTrial
             else if(family=="Actuation")sectionCache.Forget(A75Section.Performance);
             else foreach(var section in sections)sectionCache.Remember(section.Item1,section.Item2);
             DebugLogger.Log($"A75 {family}: completed {sent} configuration reports in {elapsed.ElapsedMilliseconds} ms (after identity; no firmware readback).");
+            Volatile.Write(ref lastTransmissionSummary,
+                $"{DateTime.Now:HH:mm:ss} {family}: {sent}/{wire.Length} configuration reports sent; firmware identity approved (0x{spec.FirmwareVersionNumeric:X4}); no firmware readback.");
             return $"Sent {sent}/{wire.Length} {family} reports. Check physical behaviour and typing. No firmware readback verification.";
         }
         catch(Exception ex)
         {
+            Volatile.Write(ref lastTransmissionSummary,
+                $"{DateTime.Now:HH:mm:ss} {family}: failed after {sent} configuration reports; delivery may be incomplete.");
             faulted=true;sectionCache.Clear();InvalidateConfigurationCache();DebugLogger.Log($"A75 {family} trial stopped after {sent}/{plan.Length} writes: {ex.GetType().Name}: {ex.Message}");
             throw new InvalidOperationException($"Stopped after {sent}/{plan.Length} {family} reports. Delivery may be incomplete. No retry. Close the app and check normal keyboard operation. {ex.Message}",ex);
         }

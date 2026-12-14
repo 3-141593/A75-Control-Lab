@@ -12,6 +12,18 @@ public class A75LabTests
         Assert.False(A75Safety.ApprovedFirmware(null, 0x27));
     }
     [Theory]
+    [InlineData(A75Safety.Presence.Windows, "A75 connected (HID detected)")]
+    [InlineData(A75Safety.Presence.Mac, "Possible A75 Mac mode (use original Fn2 + W)")]
+    [InlineData(A75Safety.Presence.Ambiguous, "Multiple A75 interfaces (writes blocked)")]
+    [InlineData(A75Safety.Presence.Unrecognized, "A75 interface unrecognized (writes blocked)")]
+    [InlineData(A75Safety.Presence.Error, "USB detection unavailable")]
+    [InlineData(A75Safety.Presence.Missing, "No matching A75 interface detected")]
+    [InlineData(null, "Checking keyboard connection…")]
+    public void PresenceLabelDistinguishesConnectionStates(A75Safety.Presence? presence, string expected)
+    {
+        Assert.Equal(expected, A75Safety.DescribePresence(presence));
+    }
+    [Theory]
     [InlineData(2)] [InlineData(3)] [InlineData(4)] [InlineData(5)]
     [InlineData(6)] [InlineData(7)] [InlineData(8)] [InlineData(9)]
     [InlineData(10)] [InlineData(11)] [InlineData(12)] [InlineData(13)]
