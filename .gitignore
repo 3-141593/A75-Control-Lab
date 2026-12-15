@@ -453,6 +453,7 @@ dist/
 
 # A75 Control Lab generated output and local captures
 /A75Lab/build/
+/A75Lab/build-stage-*/
 *.log.old
 /a75-perf*.json
 /A75-*-capture*.json

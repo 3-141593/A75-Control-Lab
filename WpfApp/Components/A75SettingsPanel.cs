@@ -26,6 +26,8 @@ internal sealed class A75SettingsPanel : UserControl
 {
     private readonly Settings prefs;
     private readonly TrayIcon tray;
+    private readonly WpfApp.Profile.ProfileManager profiles;
+    private CheckBox? autoSwitch, quickSwitch;
     private readonly StackPanel body = new();
     private readonly TextBlock message = new() { TextWrapping=TextWrapping.Wrap, FontSize=12, Margin=new Thickness(0,10,0,0) };
     private ComboBox? sounds;
@@ -41,9 +43,12 @@ internal sealed class A75SettingsPanel : UserControl
         button.Click+=(_,_)=>{try{action();}catch(Exception ex){Tell(ex.Message,true);}};
         return button;
     }
-    internal A75SettingsPanel(Settings prefs,TrayIcon tray,Action close)
+    internal A75SettingsPanel(Settings prefs,TrayIcon tray,WpfApp.Profile.ProfileManager profiles,Action close)
     {
-        this.prefs=prefs; this.tray=tray;
+        this.prefs=prefs; this.tray=tray; this.profiles=profiles;
+        Loaded += (_,_) => { profiles.A75SwitchStateChanged -= RefreshSwitchControls; profiles.A75SwitchStateChanged += RefreshSwitchControls; RefreshSwitchControls(); };
+        Unloaded += (_,_) => profiles.A75SwitchStateChanged -= RefreshSwitchControls;
+        IsVisibleChanged += (_,_) => { if(IsVisible) RefreshSwitchControls(); };
         Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("pack://application:,,,/A75EditorStyles.xaml",UriKind.Absolute)});
         Foreground=Ink;
         var root=new Grid();root.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});root.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});root.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
@@ -54,7 +59,7 @@ internal sealed class A75SettingsPanel : UserControl
         Grid.SetRow(nav,1);root.Children.Add(nav);
         var scroll=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Content=body,MinHeight=295,MaxHeight=430};Grid.SetRow(scroll,1);Grid.SetColumn(scroll,1);root.Children.Add(scroll);
         var footer=new DockPanel {Margin=new Thickness(0,12,0,0)};Grid.SetRow(footer,2);Grid.SetColumnSpan(footer,2);
-        var closeButton=MakeButton("Done",close);DockPanel.SetDock(closeButton,Dock.Right);footer.Children.Add(closeButton);footer.Children.Add(Text("A75 Control Lab · v1.0 RC9 · Settings save automatically",11));root.Children.Add(footer);
+        var closeButton=MakeButton("Done",close);DockPanel.SetDock(closeButton,Dock.Right);footer.Children.Add(closeButton);footer.Children.Add(Text($"A75 Control Lab · v{UpdateChecker.CurrentLabel} · Settings save automatically",11));root.Children.Add(footer);
         nav.SelectionChanged+=(_,_)=>{if(nav.SelectedIndex<0)return;Populate(nav.SelectedIndex);scroll.ScrollToTop();};Content=root;nav.SelectedIndex=0;
     }
     private void Tell(string text,bool warning=false)
@@ -67,9 +72,24 @@ internal sealed class A75SettingsPanel : UserControl
         check.Click+=(_,_)=>{try{set(check.IsChecked==true);prefs.Save();}catch(Exception ex){Tell(ex.Message,true);}};
         body.Children.Add(check);
     }
+    private void RefreshSwitchControls()
+    {
+        if(autoSwitch is null || quickSwitch is null)return;
+        autoSwitch.IsEnabled=Driver.A75RgbTrial.Enabled;
+        autoSwitch.IsChecked=profiles.A75AutoSyncEnabled;
+        quickSwitch.IsEnabled=Driver.A75RgbTrial.Enabled && profiles.A75AutoSyncEnabled;
+        quickSwitch.IsChecked=profiles.A75FastSyncEnabled;
+    }
+    private CheckBox SwitchControl(string label,Action<bool> set)
+    {
+        var check=new CheckBox {Content=label,Foreground=Ink,Margin=new Thickness(0,3,0,10),Padding=new Thickness(4)};
+        check.Click+=(_,_)=>{try{set(check.IsChecked==true);Tell("Profile switching preference saved.");}catch(Exception ex){Tell(ex.Message,true);}finally{RefreshSwitchControls();}};
+        body.Children.Add(check);
+        return check;
+    }
     private void Populate(int page)
     {
-        body.Children.Clear();sounds=null;message.Text="";
+        body.Children.Clear();sounds=null;autoSwitch=null;quickSwitch=null;message.Text="";
         if(page==0)
         {
             body.Children.Add(Text("Application",18,true));
@@ -78,8 +98,14 @@ internal sealed class A75SettingsPanel : UserControl
                 if(StartupShortcutHelper.StartupFileExists()!=on)throw new IOException("Windows startup registration did not change.");
                 Tell(on?"Startup enabled.":"Startup disabled.");
             });
-            body.Children.Add(Text("Starts minimized to the system tray. Keep the published executable in a permanent folder. The last maximized state is restored when opening the window."));
-            body.Children.Add(Text("Profile switching remains available from the tray, the sidebar and configured hotkeys."));
+            body.Children.Add(Text("Starts minimized. The tray icon remains available. Keep the published executable in a permanent folder. The last maximized state is restored when opening the window."));
+            body.Children.Add(Text("Profile switching",18,true));
+            autoSwitch=SwitchControl("Automatically switch profiles",profiles.SetA75AutoSwitchPreference);
+            body.Children.Add(Text("Synchronize saved profiles selected from the sidebar, tray, hotkeys or foreground applications. Turning this off does not prevent manual Save & apply."));
+            quickSwitch=SwitchControl("Quick switch (faster profile switching)",profiles.SetA75FastSwitchPreference);
+            body.Children.Add(Text("Uses the existing faster timing for eligible profile changes. Turn off if switching is unstable. Requires automatic switching; unavailable in offline mode."));
+            RefreshSwitchControls();
+            body.Children.Add(Text("The app stays in the system tray when closed. Double-click its tray icon or reopen its shortcut to restore the window."));
         }
         else if(page==1)
         {

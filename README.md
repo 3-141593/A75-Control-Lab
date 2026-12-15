@@ -3,19 +3,19 @@
 
   <h1>A75 Control Lab</h1>
   <p><b>A dedicated Windows companion for the original DrunkDeer A75.</b></p>
-  <p>Per-key tuning · RGB customization · Automatic profile switching</p>
+  <p>Per-key tuning · RGB customization · System tray & automatic profile switching</p>
   <p>
     <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-6C419A?style=flat-square" alt="Windows 10 and 11" />
     <img src="https://img.shields.io/badge/keyboard-A75%20ANSI-6C419A?style=flat-square" alt="Original A75 ANSI" />
     <img src="https://img.shields.io/badge/firmware-0.039-6C419A?style=flat-square" alt="Firmware 0.039" />
     <img src="https://img.shields.io/badge/license-MIT-6C419A?style=flat-square" alt="MIT" />
   </p>
-  <p><a href="../../releases"><b>Download for Windows</b></a> · <a href="#features">Features</a> · <a href="#installation">Installation</a> · <a href="#compatibility">Compatibility</a> · <a href="#known-limitations">Known limitations</a></p>
+  <p><a href="../../releases"><b>Download for Windows</b></a> · <a href="#features">Features</a> · <a href="#system-tray">System tray</a> · <a href="#installation">Installation</a> · <a href="#compatibility">Compatibility</a> · <a href="#known-limitations">Known limitations</a></p>
 </div>
 
-A75 Control Lab is an unofficial fork of [svumo/DrunkDeer-Control](https://github.com/svumo/DrunkDeer-Control), tailored specifically to the original A75. It combines a unified dark keyboard editor with locally saved profiles and automatic switching by hotkey or foreground application.
+A75 Control Lab is an unofficial fork of [svumo/DrunkDeer-Control](https://github.com/svumo/DrunkDeer-Control), tailored specifically to the original A75. It combines a unified dark keyboard editor with locally saved profiles and automatic switching by hotkey or foreground application. It stays in the Windows system tray so profiles can switch while you play or work, without keeping the editor open.
 
-> **Original A75 only.** This project is not affiliated with DrunkDeer. The current release is **v1.0.0-rc.9.1**, a release candidate. Core functionality, including multimedia remapping, has been tested on the development keyboard. Not every remapping destination and combination has been individually verified. Other firmware versions and configurations are not supported. Do not flash or downgrade your keyboard just to use this utility.
+> **Original A75 only.** This project is not affiliated with DrunkDeer. The current release is **v1.0.0-rc.9.2**, a release candidate. Core functionality, including multimedia remapping, has been tested on the development keyboard. Not every remapping destination and combination has been individually verified. Other firmware versions and configurations are not supported. Do not flash or downgrade your keyboard just to use this utility.
 
 <p align="center">
   <img src="docs/screenshots/performance.png" alt="A75 Control Lab performance editor with per-key actuation and Rapid Trigger sensitivity" width="100%" />
@@ -44,6 +44,16 @@ Choose built-in effects or paint individual keys in Custom light mode. Keep ligh
 
 ![Custom RGB lighting editor](docs/screenshots/lighting.png)
 
+## System tray
+
+The tray is the normal background mode, not a separate program. Look beside the Windows clock (or under the **^** hidden-icons menu) for the A75 Control Lab icon.
+
+- **Double-click** the icon or launch the pinned taskbar/desktop shortcut again to restore the existing window.
+- **Right-click** the icon to select a saved profile directly, toggle **Automatically switch profiles** or **Faster profile switching**, or choose **Exit** to stop the application completely.
+- Closing the main window (X or Alt+F4) hides it to the tray; the minimize button minimizes the window normally. Hotkeys and foreground-app profile switching continue while the app is running.
+- In **Settings → General**, the same automatic switching and **Quick switch** preferences are available. Quick switch requires automatic switching. Use conservative timing if you encounter instability.
+- Optional launch on Windows startup starts minimized. Keep the executable and its DLLs together in a permanent folder. Exit via the tray before replacing files or running the official driver.
+
 ## Compatibility
 
 | | Supported target |
@@ -62,7 +72,7 @@ A75 Pro, A75 Ultra, A75 Master and other DrunkDeer keyboards are not supported b
 
 **Requirement:** Install the [.NET 10 Desktop Runtime (Windows x64)](https://dotnet.microsoft.com/download/dotnet/10.0) from Microsoft before launching the application. Choose the **Desktop Runtime**, not the ASP.NET Core Runtime. The .NET SDK is not required for running the published application.
 
-1. Download `A75-Control-Lab-v1.0-RC9.1-Windows-x64.zip` from this fork's [Releases](../../releases) section.
+1. Download `A75-Control-Lab-v1.0-RC9.2-Windows-x64.zip` from this fork's [Releases](../../releases) section.
 2. Extract the ZIP to a permanent folder. Keep all included DLLs, configuration files and license notices together.
 3. Close the official DrunkDeer driver and any running A75 Control Lab instance.
 4. Launch `A75 Control Lab.exe`.
@@ -81,17 +91,17 @@ dotnet publish .\WpfApp\WpfApp.csproj -c Release -r win-x64 --self-contained fal
 Copy-Item LICENSE, THIRD-PARTY-NOTICES.md, ThirdPartyLicenses -Destination .\A75Lab\build -Recurse -Force
 ```
 
-Stop if tests, publishing or license copying fails. Launch `A75Lab/build/A75 Control Lab.exe` after a successful build, or use `Run.cmd`. For editing without USB writes, use `Run-Offline.cmd` after building. The legacy `Build-and-Run.cmd` helper may still produce a self-contained build; use the commands above when preparing a distributable release.
+Stop if tests, publishing or license copying fails. Launch `A75Lab/build/A75 Control Lab.exe` after a successful build, or use `Run.cmd`. For editing without USB writes, use `Run-Offline.cmd` after building. `Build-and-Run.cmd` also runs the tests, publishes a framework-dependent build and copies the license notices. It replaces the generated `A75Lab/build` folder; do not store personal files there.
 
 For development in Visual Studio 2026, open `DrunkDeerDriver.sln`, set `WpfApp` as the startup project and use Ctrl+F5 for incremental builds. See [START-HERE.txt](START-HERE.txt) for additional information.
 
 ## Using the app
 
-- **Performance:** Select keys individually or as a group, adjust actuation and sensitivity, and use **Save & apply**. Global RT controls the whole keyboard. Tracking is a visualization, not a calibrated measurement; resting values below 0.2 mm are filtered out.
+- **Performance:** Select keys individually or as a group, adjust actuation and sensitivity, and use **Save & apply**. Global RT controls the whole keyboard. Tracking displays a bar and percentage of the reported 0–255 sensor range, not physical switch travel; values below 20 counts are filtered out. The 2.0 mm actuation setting limit is separate from the live sensor range. See [tracking research](docs/a75-tracking-research.md).
 - **Remap:** Choose a layer and destination key. Ordinary HID remaps include navigation and modifier keys. Original physical Fn/Fn2 and Fn2+Esc/W/M recovery shortcuts remain protected. Replacing native lighting shortcuts is optional and reversible. Extra physical Fn/Fn2 assignments require opt-in; potentially hazardous assignments have specific warnings. Avoid these unless you understand the firmware shortcuts.
 - **Lighting:** Select an effect or custom colours. In Global mode, lighting stays independent of profiles. In Profile-specific mode, the selected profile's saved lighting is restored when switching.
 - **Profiles:** Click a saved profile, use its hotkey, or assign an executable in its three-dot menu. Automatic switching uses saved settings. The refresh icon beside PROFILES forces a complete synchronization.
-- **Settings:** Manage launch on startup, visual notifications, sound selection and notification duration. Open or import into the sound folder directly from the Notifications page. WAV, MP3, FLAC, Ogg Vorbis, AAC/M4A, WMA and AIFF are supported, subject to codec availability. Custom files are limited to 10 MB and playback to ten seconds.
+- **Settings:** Manage launch on startup, automatic profile switching, Quick switch, visual notifications, sound selection and notification duration. Open or import into the sound folder directly from the Notifications page. WAV, MP3, FLAC, Ogg Vorbis, AAC/M4A, WMA and AIFF are supported, subject to codec availability. Custom files are limited to 10 MB and playback to ten seconds.
 
 ### Notification settings
 

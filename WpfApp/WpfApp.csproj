@@ -10,12 +10,13 @@
     <StartupObject>WpfApp.Program</StartupObject>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>Resources\drunkdeer-control-logo.ico</ApplicationIcon>
-    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
-    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeAllContentForSelfExtract>false</IncludeAllContentForSelfExtract>
+    <PublishSingleFile>false</PublishSingleFile>
+    <SelfContained>false</SelfContained>
     <AssemblyName>A75 Control Lab</AssemblyName>
     <Product>A75 Control Lab</Product>
     <Description>Profile manager for DrunkDeer mechanical keyboards</Description>
-    <Version>1.0.0-rc.9</Version>
+    <Version>1.0.0-rc.9.2</Version>
     <FileVersion>1.0.0.0</FileVersion>
     <AssemblyVersion>1.0.0.0</AssemblyVersion>
   </PropertyGroup>

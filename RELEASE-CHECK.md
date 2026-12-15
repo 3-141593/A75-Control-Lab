@@ -61,3 +61,11 @@ Expanded standard HID remapping to navigation/modifier switches and reversible F
 
 ## RC8 follow-up
 Expanded Large keys and Modifiers destination menus with standard keyboard-page usages, including App/Menu, ISO/non-US keys and Right Ctrl. The additional modifier representation follows the standard HID mask and still needs physical confirmation. Consumer/media codes remain blocked until original A75 captures establish their encoding. Existing Fn/Fn2 permissions and reserved source slots are unchanged.
+
+## RC9.2 follow-up
+
+- Restore the existing window when the pinned shortcut or another ordinary launch starts a duplicate process. Startup-minimized duplicate launches remain quiet. No takeover or USB restart.
+- Settings > General and the tray share the same auto-sync and faster-switch preference methods. Disabling auto-sync disables faster timing; existing fault handling and no-startup-write behavior remain.
+- Original-A75 live tracking displays a bar and percentage of the 0–255 sensor range (below 20 counts hidden), not physical travel. Packet decoding and actuation limits are unchanged.
+- Framework-dependent packaging is now the default. The release helper packages all files and notices into a ZIP, not just the exe. The previous RC6–RC8 sections are historical.
+- Before publishing: run Release tests; verify X/Alt+F4 hides to tray, shortcut restores, tray double-click restores, minimize/maximize state, no duplicate process, settings and tray toggles agree, quick switch is disabled with auto-sync off, and live tracking displays a sensor percentage and bar. Test the extracted ZIP. Do not remove the previous working release until the new build passes.

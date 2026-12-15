@@ -6,6 +6,12 @@ internal static class A75EditorState
 {
     internal const double DepthNoiseFloorMm = 0.2;
     internal static double DisplayDepth(double mm) => mm < DepthNoiseFloorMm ? 0.0 : mm;
+    // The original A75 decoder returns byte / 100. Recover the byte for
+    // display without asserting a calibrated physical distance.
+    internal static int DisplayRawDepth(double decoded) => (int)Math.Clamp(Math.Round(DisplayDepth(decoded) * 100), 0, 255);
+    // Normalize to the reported byte range, not physical switch travel.
+    internal static double DisplaySensorFraction(double decoded) => DisplayRawDepth(decoded) / 255.0;
+    internal static int DisplaySensorPercent(double decoded) => (int)Math.Round(DisplaySensorFraction(decoded) * 100, MidpointRounding.AwayFromZero);
 
     private static decimal RoundTenth(decimal v) => Math.Round(v,1,MidpointRounding.AwayFromZero);
     internal static decimal EffectiveDown(decimal ap,decimal ds) => Math.Min(ds==0m ? A75PerformanceTrial.DefaultDownstroke(ap) : ds,Math.Max(.01m,2m-ap));

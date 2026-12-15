@@ -1,17 +1,17 @@
-A75 CONTROL LAB — v1.0 Release Candidate 6
+A75 CONTROL LAB — v1.0 RC9.2
 Original DrunkDeer A75 ANSI, Windows USB mode, firmware 0x0027 only.
 
 START HERE
 1. Exit previous Control Lab instances (including the tray), and close the official driver.
-2. Extract the entire archive to a new folder. Keep your working RC5 folder as fallback.
-3. Double-click Build-and-Run.cmd. It runs the C# regression suite, then publishes a self-contained Windows build. If either step fails, it will not launch.
+2. Extract the entire archive to a new folder. Keep your working RC9.1 folder as fallback.
+3. Double-click Build-and-Run.cmd. It runs the C# regression suite, then publishes a framework-dependent Windows build with license notices. Install the .NET 10 Desktop Runtime (x64) and keep the DLLs together. The generated A75Lab\build folder is replaced. If either step fails, it will not launch.
 4. On subsequent launches, double-click Run.cmd or A75Lab\build\A75 Control Lab.exe. Keep the published folder intact. Run-Offline.cmd remains a no-USB option. No new configuration is automatically written simply because a saved selection is restored at launch.
 
 WORKFLOW
 - Save & apply sends current tab settings and saves the local profile. When no keyboard is connected, it saves locally; explicit offline mode also saves locally. For Last Win/RDT or returning from an advanced mode, Performance uses the guarded complete performance/remap sequence, using saved Remap settings; lighting is untouched.
-- Clicking a saved profile in the sidebar or tray synchronizes it by default. The tray has persistent automatic-switch and faster-switch preferences. Faster timing is optional; the conservative timing remains default. A failure disables automatic switching for the current session, without retries.
+- Clicking a saved profile in the sidebar or tray synchronizes it by default. Right-click the tray icon near the Windows clock to select profiles or Exit; double-click or relaunch the shortcut to restore the window. Closing the editor hides it to the tray. The tray and Settings > General share persistent automatic-switch and Quick switch preferences. Faster timing is optional; the conservative timing remains default. A failure disables automatic switching for the current session, without retries.
 - Global lighting stays unchanged during profile switching. Profile-specific lighting follows the saved profile. The refresh icon beside PROFILES forces a complete saved-profile resync and retains its explicit confirmation.
-- Live tracking ignores samples below 0.2 mm for display only; the raw decoder, polling and transmission are unchanged. Depth scaling is not a calibrated measurement. Tracking stops when leaving the tab/profile or deactivating the window.
+- Live tracking displays a bar and percentage of the 0–255 sensor range and ignores samples below 20 counts for display only; the decoder, polling and transmission are unchanged. The physical depth scale is not calibrated. Tracking stops when leaving the tab/profile or deactivating the window.
 - Undoing edits back to the saved values clears the local dirty flag. Real unsaved Performance changes still require a choice; Remap/Lighting drafts remain per-profile. AP/DS/US sliders now edit only their own field; zero legacy sensitivities compare as their displayed defaults.
 - Dangerous Fn/Fn2 assignments retain the explicit opt-in and warnings. They are excluded from unattended full-profile switching. Firmware and interface checks, write serialization, fault latch and no retry are unchanged.
 - Last Win/RDT supports one validated letter-key pair with both Default mappings unchanged. Inactive local pair definitions are retained but not included in ordinary transmission. Multiple pairs are not enabled. One global RT switch controls all physical keys. Zero legacy sensitivities are resolved to valid defaults only during packet generation (DS=min(0.5, remaining travel, with 0.01 floor); US=0.5 mm). Per-key sensitivity adjustment remains available. Individual RT-off, Turbo, native mode-function remaps, and knob customization are not supported. AP=2.0 mm may store the captured 0.01 mm downstroke floor with global RT; it is not individual RT-off. End performance-slot discrepancy (99 vs 100) remains unchanged pending targeted hardware verification.
@@ -23,6 +23,6 @@ NOTIFICATIONS AND SOUND
 - If the selected sound is missing/unreadable, the app falls back to the Windows sound, saves that preference and shows a non-modal warning at startup or next playback. Built-in sound is embedded and cannot be accidentally removed by deleting a custom file.
 
 VALIDATION / LIMITS
-This is a source release candidate, not a precompiled or certified Windows executable. The packaging environment has no .NET SDK, WPF runtime, or physical A75. New C# regression tests are included and the Windows launcher runs them. All Driver files, wire format and USB timing are unchanged from RC5. The UI builds a validated transmission copy to preserve the preferred downstroke across AP changes. No firmware flashing or new command families have been added.
+This is a source release candidate, not a precompiled or certified Windows executable. The packaging environment has no .NET SDK, WPF runtime, or physical A75. New C# regression tests are included and the Windows launcher runs them. RC9.2 does not change Driver files, wire format or USB timing relative to RC9.1. The UI builds a validated transmission copy to preserve the preferred downstroke across AP changes. No firmware flashing or new command families have been added.
 
 See RELEASE-CHECK.md for the consolidated Windows smoke test.

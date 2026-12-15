@@ -1367,7 +1367,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
             var title = Uri.EscapeDataString($"[hardware report] {modelName} · PID {pidHex}");
             var body = Uri.EscapeDataString(
                 $"### Device info\n\n" +
-                DiagnosticsReport.Build(_keyboardManager, _profileManager, TryResolveSettings()).Replace("DrunkDeer Control diagnostics\r\n", "").Replace("DrunkDeer Control diagnostics\n", "") + "\n" +
+                DiagnosticsReport.Build(_keyboardManager, _profileManager, TryResolveSettings()).Replace("A75 Control Lab diagnostics\r\n", "").Replace("A75 Control Lab diagnostics\n", "") + "\n" +
                 $"### What works / doesn't\n\n" +
                 $"<!-- describe what you've tried — does Sync to Keyboard apply? does remap commit? does Last Win pair? -->\n\n" +
                 $"### Logs\n\n" +
@@ -1888,7 +1888,7 @@ public partial class KeyboardPerformanceView : System.Windows.Controls.UserContr
         var cancel=new System.Threading.CancellationTokenSource();_a75TrackingCancel=cancel;
         _modeSettings.KeystrokeTrackingEnabled=true;
         _a75DepthTimer.Start();
-        SaveStatus.Text="Live travel (mm) · readings below 0.2 mm are shown as zero. No keystrokes are saved.";
+        SaveStatus.Text="Live sensor level (0–100%) · not physical travel. Readings below 20 counts show zero. No keystrokes are saved.";
         string? error=null;
         try
         {

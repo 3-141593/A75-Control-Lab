@@ -768,12 +768,29 @@ public sealed class ProfileManager(KeyboardManager keyboardManager, Settings set
     private readonly A75SwitchQueue<ProfileItem> _a75SwitchQueue = new();
     public bool A75AutoSyncEnabled => _a75SwitchQueue.Enabled;
     public bool A75FastSyncEnabled { get; private set; }
+    public event Action? A75SwitchStateChanged;
+
+    internal void SetA75AutoSwitchPreference(bool enabled)
+    {
+        SetA75AutoSync(enabled);
+        settings.A75AutoSwitch = enabled;
+        if (enabled && settings.A75FastSwitch) SetA75FastSync(true);
+        settings.Save();
+    }
+
+    internal void SetA75FastSwitchPreference(bool enabled)
+    {
+        SetA75FastSync(enabled);
+        settings.A75FastSwitch = enabled;
+        settings.Save();
+    }
     public void SetA75FastSync(bool enabled)
     {
         if(enabled && !A75AutoSyncEnabled)throw new InvalidOperationException("Enable automatic profile synchronization first.");
         CancelA75PendingSwitch();
         A75FastSyncEnabled=enabled;
         DebugLogger.Log($"A75 fast automatic synchronization: {enabled}.");
+        A75SwitchStateChanged?.Invoke();
     }
     private int _a75ModalWaitTicks;
     private System.Windows.Threading.DispatcherTimer? _a75SwitchTimer;
@@ -785,6 +802,7 @@ public sealed class ProfileManager(KeyboardManager keyboardManager, Settings set
         _a75SwitchQueue.SetEnabled(enabled);
         if(!enabled) A75FastSyncEnabled=false;
         if(enabled) A75RgbTrial.InvalidateConfigurationCache();
+        A75SwitchStateChanged?.Invoke();
     }
     private void CancelA75PendingSwitch()
     {

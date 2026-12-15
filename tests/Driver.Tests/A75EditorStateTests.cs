@@ -9,6 +9,17 @@ public sealed class A75EditorStateTests
     [InlineData(0.2,0.2)] [InlineData(1.35,1.35)] [InlineData(2.54,2.54)]
     public void DisplayDeadband(double raw,double expected) => Assert.Equal(expected,A75EditorState.DisplayDepth(raw));
 
+    [Theory]
+    [InlineData(0.0,0)] [InlineData(0.19,0)] [InlineData(0.2,20)]
+    [InlineData(1.35,135)] [InlineData(2.41,241)] [InlineData(2.54,254)] [InlineData(2.55,255)]
+    public void OriginalA75TrackingDisplaysRawByte(double decoded,int expected) => Assert.Equal(expected,A75EditorState.DisplayRawDepth(decoded));
+
+    [Theory]
+    [InlineData(0.0,0)] [InlineData(0.19,0)] [InlineData(0.2,8)]
+    [InlineData(1.28,50)] [InlineData(1.35,53)] [InlineData(2.41,95)]
+    [InlineData(2.54,100)] [InlineData(2.55,100)]
+    public void OriginalA75TrackingDisplaysSensorPercent(double decoded,int expected) => Assert.Equal(expected,A75EditorState.DisplaySensorPercent(decoded));
+
     [Fact] public void UndoPerformanceEditRestoresCleanState()
     {
         var saved=new Driver.Profile();

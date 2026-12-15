@@ -10,18 +10,13 @@
     <!-- Do NOT add ad-hoc colors here. New tokens go to CSS first.    -->
     <!-- ============================================================ -->
 
-    <!-- Backgrounds (glass backdrop) -->
+    <!-- Opaque base surfaces: no desktop bleed-through. Keep the legacy
+         resource names so existing styles and dialogs continue to resolve. -->
     <SolidColorBrush x:Key="DdBgBase"     Color="#FF0A1520"/>
-    <!-- Outer pane: near-opaque. DdSurface1 (5% white) and DdBgSidebar layer
-         on top of this, so if the outer is too transparent the desktop
-         bleeds through everything. ~3% transparency keeps a hint of glass
-         for the rounded edge without looking choppy over busy backgrounds. -->
-    <SolidColorBrush x:Key="DdBgGlass"    Color="#F70A1520"/>
-    <!-- Sidebar tint overlays DdBgGlass. Mostly-opaque so the sidebar
-         reads as its own surface rather than a translucent layer picking
-         up whatever's behind the window. -->
-    <SolidColorBrush x:Key="DdBgSidebar"  Color="#F0050C16"/>
-    <SolidColorBrush x:Key="DdBgHeader"   Color="#4F000000"/>
+    <SolidColorBrush x:Key="DdBgGlass"    Color="#FF0A1520"/>
+    <!-- Match the former sidebar and header tints composited over DdBgBase. -->
+    <SolidColorBrush x:Key="DdBgSidebar"  Color="#FF050D17"/>
+    <SolidColorBrush x:Key="DdBgHeader"   Color="#FF070E16"/>
     <SolidColorBrush x:Key="DdBgOverlay"  Color="#80000000"/>
 
     <!-- Surfaces (white-on-glass) -->

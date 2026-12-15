@@ -197,8 +197,8 @@ namespace WpfApp
             // Stamp the version footer immediately and kick off the update check.
             // The check runs on the thread pool with a 5s timeout and never throws;
             // ApplyUpdateInfo handles success/failure uniformly.
-            VersionFooter.Text = A75RgbTrial.Enabled ? "A75 Control Lab v1.0 RC9" : "A75 Control Lab v1.0 RC9 (offline)";
-            SidebarVersionLabel.Text = A75RgbTrial.Enabled ? "v1.0 RC9" : "v1.0 RC9 offline";
+            VersionFooter.Text = $"A75 Control Lab v{UpdateChecker.CurrentLabel}" + (A75RgbTrial.Enabled ? "" : " (offline)");
+            SidebarVersionLabel.Text = $"v{UpdateChecker.CurrentLabel}" + (A75RgbTrial.Enabled ? "" : " offline");
             TriggerUpdateCheck();
 
             // The app usually lives in the tray for days: re-check periodically
@@ -1092,7 +1092,7 @@ namespace WpfApp
         {
             EndDirectRecording();
             if (OptionsOverlay.Visibility == Visibility.Visible) { OptionsOverlay.Visibility=Visibility.Collapsed; return; }
-            A75SettingsHost.Child=new A75SettingsPanel(settings,trayIcon,()=>OptionsOverlay.Visibility=Visibility.Collapsed);
+            A75SettingsHost.Child=new A75SettingsPanel(settings,trayIcon,ProfileManager,()=>OptionsOverlay.Visibility=Visibility.Collapsed);
             OptionsOverlay.Visibility=Visibility.Visible;
         }
 

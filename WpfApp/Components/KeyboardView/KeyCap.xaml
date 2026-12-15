@@ -64,8 +64,8 @@
                        ToolTip="Slot mapping not yet verified on hardware"/>
             <!-- Live depth bar (keystroke tracking). Sits at the bottom edge
                  of the cap; DepthFill's Width is proportional to LiveDepth
-                 (0 mm → empty, 4 mm → full). Whole stack is collapsed when
-                 LiveDepth == 0 so caps in non-tracking mode stay clean. -->
+                 (original A75: 0–255 sensor counts normalized to 0–100%;
+                 legacy mode: 0–4 mm). Bar is collapsed when LiveDepth == 0. -->
             <Grid x:Name="DepthBar"
                   Height="3"
                   VerticalAlignment="Bottom"

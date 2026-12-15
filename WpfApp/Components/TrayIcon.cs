@@ -55,6 +55,7 @@ public sealed class TrayIcon : IDisposable
         icon = new()
         {
             Icon = ProjectResources.app_logo,
+            Text = "A75 Control Lab",
             Visible = true
         };
         // Keep the shared tray icon alive after every notification.
@@ -136,9 +137,9 @@ public sealed class TrayIcon : IDisposable
             menu.Opening += (_, _) => auto.Checked = profileManager.A75AutoSyncEnabled;
             auto.Click += (_, _) =>
             {
-                if (profileManager.A75AutoSyncEnabled) { profileManager.SetA75AutoSync(false); profileManager.A75NotificationSettings.A75AutoSwitch=false; profileManager.A75NotificationSettings.Save(); auto.Checked = false; return; }
-                try { profileManager.SetA75AutoSync(true); profileManager.A75NotificationSettings.A75AutoSwitch=true; if(profileManager.A75NotificationSettings.A75FastSwitch)profileManager.SetA75FastSync(true); profileManager.A75NotificationSettings.Save(); auto.Checked = true; }
+                try { profileManager.SetA75AutoSwitchPreference(!profileManager.A75AutoSyncEnabled); }
                 catch (Exception ex) { MessageBox.Show(ex.Message, "A75 profile switching"); }
+                finally { auto.Checked = profileManager.A75AutoSyncEnabled; }
             };
             menu.Items.Add(auto);
             var fast = new ToolStripMenuItem("Faster profile switching")
@@ -146,9 +147,9 @@ public sealed class TrayIcon : IDisposable
             menu.Opening += (_, _) => { fast.Checked=profileManager.A75FastSyncEnabled; fast.Enabled=profileManager.A75AutoSyncEnabled; };
             fast.Click += (_, _) =>
             {
-                if(profileManager.A75FastSyncEnabled) { profileManager.SetA75FastSync(false); profileManager.A75NotificationSettings.A75FastSwitch=false; profileManager.A75NotificationSettings.Save(); fast.Checked=false; return; }
-                try { profileManager.SetA75FastSync(true); profileManager.A75NotificationSettings.A75FastSwitch=true; profileManager.A75NotificationSettings.Save(); fast.Checked=true; }
+                try { profileManager.SetA75FastSwitchPreference(!profileManager.A75FastSyncEnabled); }
                 catch(Exception ex) { MessageBox.Show(ex.Message,"A75 profile switching"); }
+                finally { fast.Checked = profileManager.A75FastSyncEnabled; }
             };
             menu.Items.Add(fast);
         }

@@ -351,7 +351,9 @@ public partial class KeyCap : UserControl
         if (DepthValue != null)
         {
             DepthValue.Visibility = ShowLiveDepth ? Visibility.Visible : Visibility.Collapsed;
-            if (ShowLiveDepth) DepthValue.Text = $"{depth:0.0} mm";
+            if (ShowLiveDepth) DepthValue.Text = A75Chrome
+                ? $"{WpfApp.Profile.A75EditorState.DisplaySensorPercent(depth)}%"
+                : $"{depth:0.0} mm";
         }
         if (depth <= 0.0)
         {
@@ -362,7 +364,9 @@ public partial class KeyCap : UserControl
         DepthBar.Visibility = Visibility.Visible;
         // Track width = cap width minus the bar's left+right margin (3+3=6).
         double trackWidth = Math.Max(0, Width - 6.0);
-        double fraction = Math.Min(1.0, depth / (A75Chrome ? 2.55 : LiveDepthMaxMm));
+        double fraction = A75Chrome
+            ? WpfApp.Profile.A75EditorState.DisplaySensorFraction(depth)
+            : Math.Min(1.0, depth / LiveDepthMaxMm);
         DepthFill.Width = trackWidth * fraction;
     }
 

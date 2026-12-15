@@ -164,7 +164,7 @@
                           Style="{StaticResource DdChipToggle}"
                           VerticalAlignment="Center"
                           AutomationProperties.Name="Keystroke Tracking — visualise key presses, mutually exclusive with Turbo Mode"
-                          ToolTip="Live analog travel. Readings below 0.2 mm display as zero. Stops when leaving Performance or switching profiles. No key data saved."
+                          ToolTip="Live analog tracking. Original A75 displays the reported sensor level as 0–100% of the byte range, not physical travel. Readings below 20 counts display as zero. Stops when leaving Performance or switching profiles. No key data saved."
                           Checked="KeystrokeToggle_Changed"
                           Unchecked="KeystrokeToggle_Changed"/>
 

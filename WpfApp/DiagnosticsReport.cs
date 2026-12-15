@@ -17,8 +17,8 @@ public static class DiagnosticsReport
     public static string Build(KeyboardManager? keyboardManager, ProfileManager? profileManager, Settings? settings)
     {
         var sb = new StringBuilder();
-        var appVer = UpdateChecker.CurrentVersion.ToString();
-        sb.AppendLine("DrunkDeer Control diagnostics");
+        var appVer = UpdateChecker.CurrentLabel;
+        sb.AppendLine("A75 Control Lab diagnostics");
         sb.AppendLine($"- App version: {appVer} ({Environment.Version}, {(Environment.Is64BitProcess ? "x64" : "x86")})");
         sb.AppendLine($"- Windows: {Environment.OSVersion.Version}");
 

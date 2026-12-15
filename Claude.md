@@ -1,5 +1,7 @@
 # DrunkDeer Driver Development Protocol
 
+> Historical upstream development guide. For this fork, the original A75 ANSI firmware 0x0027 guard, README, START-HERE and current release helper take precedence. Do not use upstream firmware, updater or self-contained release instructions for A75 Control Lab.
+
 ## Project Overview
 C# WPF desktop application for managing DrunkDeer mechanical keyboards (A75 Pro, G65, etc.) with custom profile support, USB HID communication, and system tray integration.
 
