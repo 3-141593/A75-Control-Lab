@@ -21,6 +21,7 @@ namespace WpfApp
         public static bool ShouldStartMinimized { get; set; } = false;
         private readonly Dictionary<ProfileItem, KeyHandler> directHandlers = new(ReferenceEqualityComparer.Instance);
         private readonly ProfileManager ProfileManager;
+        private readonly WpfApp.Macros.A75MacroRuntime macroRuntime;
         private readonly WinEventHook WinEventHook;
         private readonly KeyboardManager KeyboardManager;
         private ProcessSelector? processSelectorWindow;
@@ -57,6 +58,20 @@ namespace WpfApp
             KeyboardManager = keyboardManager;
             _webHidTransport = webHidTransport;
             InitializeComponent();
+            macroRuntime=new WpfApp.Macros.A75MacroRuntime(Dispatcher);
+            macroRuntime.EditorOpen=()=>OptionsOverlay.Visibility==Visibility.Visible;
+            macroRuntime.Error+=text=>ShowEditorBanner(text,true);
+            ProfileManager.CurrentProfileChanged+=(_,_)=>macroRuntime.Stop();
+            ProfileManager.A75PushCompleted+=(_,name,result)=>
+            {
+                if(!result.Ok || result.Superseded){Dispatcher.BeginInvoke(()=>macroRuntime.Deactivate());return;}
+                Dispatcher.BeginInvoke(()=>
+                {
+                    var item=ProfileManager.Profiles.FirstOrDefault(p=>p.Name==name);
+                    if(item?.A75Draft is {} applied)
+                    {try{macroRuntime.Activate(applied);}catch(Exception ex){ShowEditorBanner(ex.Message,true);}}
+                });
+            };
             editorBannerTimer.Tick += (_,_)=>{editorBannerTimer.Stop();EditorBanner.Visibility=Visibility.Collapsed;};
             try { if (!settings.A75Rc3DurationMigrated) { if(settings.A75NotificationDurationMs==3500)settings.A75NotificationDurationMs=2500;settings.A75Rc3DurationMigrated=true;settings.Save(); } } catch(Exception ex){DebugLogger.Log("Notification preference migration: "+ex.Message);}
             Deactivated += (_,_)=>EndDirectRecording();
@@ -1088,16 +1103,24 @@ namespace WpfApp
             editorBannerTimer.Start();
         }
 
+        internal void ShowMacroManager(string? id=null,bool editor=false)
+        {
+            EndDirectRecording();macroRuntime.Stop();
+            A75SettingsHost.Child=new WpfApp.Macros.A75MacroPanel(macroRuntime,()=>{OptionsOverlay.Visibility=Visibility.Collapsed;A75SettingsHost.Child=null;},id,editor);
+            OptionsOverlay.Visibility=Visibility.Visible;
+        }
+
         private void OptionsButton_Click(object sender, RoutedEventArgs e)
         {
             EndDirectRecording();
-            if (OptionsOverlay.Visibility == Visibility.Visible) { OptionsOverlay.Visibility=Visibility.Collapsed; return; }
+            if (OptionsOverlay.Visibility == Visibility.Visible) { if(A75SettingsHost.Child is WpfApp.Macros.A75MacroPanel macros)macros.RequestClose();else OptionsOverlay.Visibility=Visibility.Collapsed; return; }
             A75SettingsHost.Child=new A75SettingsPanel(settings,trayIcon,ProfileManager,()=>OptionsOverlay.Visibility=Visibility.Collapsed);
             OptionsOverlay.Visibility=Visibility.Visible;
         }
 
         private void OptionsOverlay_Dismiss(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
+            if(A75SettingsHost.Child is WpfApp.Macros.A75MacroPanel macros){macros.RequestClose();return;}
             OptionsOverlay.Visibility = Visibility.Collapsed;
         }
 
@@ -1822,6 +1845,7 @@ namespace WpfApp
         protected override void OnClosed(EventArgs e)
         {
             _windowClosed = true;
+            macroRuntime.Dispose();
             foreach (var handler in directHandlers.Values)
                 handler.Unregister();
             processSelectorWindow?.Close();

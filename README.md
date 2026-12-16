@@ -15,7 +15,7 @@
 
 A75 Control Lab is an unofficial fork of [svumo/DrunkDeer-Control](https://github.com/svumo/DrunkDeer-Control), tailored specifically to the original A75. It combines a unified dark keyboard editor with locally saved profiles and automatic switching by hotkey or foreground application. It stays in the Windows system tray so profiles can switch while you play or work, without keeping the editor open.
 
-> **Original A75 only.** This project is not affiliated with DrunkDeer. The current release is **v1.0.0-rc.9.2**, a release candidate. Core functionality, including multimedia remapping, has been tested on the development keyboard. Not every remapping destination and combination has been individually verified. Other firmware versions and configurations are not supported. Do not flash or downgrade your keyboard just to use this utility.
+> **Original A75 only.** This project is not affiliated with DrunkDeer. The current release is **v1.0.0-rc.9.3**, a release candidate. Core functionality, including multimedia remapping, has been tested on the development keyboard. Not every remapping destination and combination has been individually verified. Other firmware versions and configurations are not supported. Do not flash or downgrade your keyboard just to use this utility.
 
 <p align="center">
   <img src="docs/screenshots/performance.png" alt="A75 Control Lab performance editor with per-key actuation and Rapid Trigger sensitivity" width="100%" />
@@ -38,9 +38,19 @@ Configure the Default, Fn and Fn2 layers, including standard keyboard, numpad, n
 
 ![Remap editor with multimedia destinations](docs/screenshots/remap.png)
 
+### Macros
+
+Open **Remap → Macro → Add macro** for the settings-style **Record / Editor / Manage** popup. Record keyboard input, or create Down/Up events manually; delays are editable as integer milliseconds before each event. F12 stops recording or playback. Every Down must have a matching Up. Playback starts immediately by default; enable **Include delay before the first event** to preserve an intentional leading wait. New recordings exclude the time spent moving to the target window before the first key.
+
+Use **Edit macros** below the compact macro buttons to open Editor and select an existing macro from its dropdown. New macro and Name controls are on Record only. Choose **Once**, **Repeat while held**, or **Toggle** playback. Save the macro, select a physical key and Default/Fn/Fn2 layer, click the macro, then **Save & apply**. Right-click a macro to Edit, Hide/Show, or Delete. Manage also lists hidden macros. Hiding keeps assignments active; deleting removes the library item and stops its assignments. Restore or reassign those keys and apply afterward.
+
+These are Windows software macros, not onboard storage. The app must remain running; apply a saved profile or Remap again after restarting to activate its macro assignments. Each profile can reserve up to twelve distinct F13–F24 outputs as macro triggers across its three layers. The Windows hook cannot distinguish keyboards, so those reserved outputs from another keyboard also trigger macros while active. When the app exits, the keyboard retains F13–F24 assignments until another profile/remap is applied. Do not assign essential recovery keys. Original protected firmware shortcuts remain protected.
+
+Macros are stored in `%LOCALAPPDATA%\A75 Control Lab\macros.json`; profile files store their assignments. Back up both when moving installations. Recording captures keyboard events only during an explicitly started recording; avoid entering private information then. No mouse actions are recorded. Windows input injection may be blocked in elevated applications or applications that reject synthetic input. Millisecond delays are editable but actual scheduling is best-effort.
+
 ### RGB lighting
 
-Choose built-in effects or paint individual keys in Custom light mode. Keep lighting global across profiles or let each profile use its own saved configuration.
+Choose built-in effects with animated previews, or paint individual keys in Custom light mode. Previews are visual simulations calibrated from recordings, not hardware readback. As such, the animations or the playback speed may not perfectly mirror the keyboard. Keep lighting global across profiles or let each profile use its own saved configuration.
 
 ![Custom RGB lighting editor](docs/screenshots/lighting.png)
 
@@ -72,7 +82,7 @@ A75 Pro, A75 Ultra, A75 Master and other DrunkDeer keyboards are not supported b
 
 **Requirement:** Install the [.NET 10 Desktop Runtime (Windows x64)](https://dotnet.microsoft.com/download/dotnet/10.0) from Microsoft before launching the application. Choose the **Desktop Runtime**, not the ASP.NET Core Runtime. The .NET SDK is not required for running the published application.
 
-1. Download `A75-Control-Lab-v1.0-RC9.2-Windows-x64.zip` from this fork's [Releases](../../releases) section.
+1. Download `A75-Control-Lab-v1.0-RC9.3-Windows-x64.zip` from this fork's [Releases](../../releases) section.
 2. Extract the ZIP to a permanent folder. Keep all included DLLs, configuration files and license notices together.
 3. Close the official DrunkDeer driver and any running A75 Control Lab instance.
 4. Launch `A75 Control Lab.exe`.
@@ -87,11 +97,11 @@ Exit the official DrunkDeer driver and any running A75 Control Lab instance. Ext
 
 ```powershell
 dotnet test .\tests\Driver.Tests\DrunkDeer.Tests.csproj -c Release
-dotnet publish .\WpfApp\WpfApp.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=false -p:IncludeAllContentForSelfExtract=false -o .\A75Lab\build
-Copy-Item LICENSE, THIRD-PARTY-NOTICES.md, ThirdPartyLicenses -Destination .\A75Lab\build -Recurse -Force
+dotnet publish .\WpfApp\WpfApp.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=false -p:IncludeAllContentForSelfExtract=false -o ..\A75-Release-Final
+Copy-Item LICENSE, THIRD-PARTY-NOTICES.md, ThirdPartyLicenses -Destination ..\A75-Release-Final -Recurse -Force
 ```
 
-Stop if tests, publishing or license copying fails. Launch `A75Lab/build/A75 Control Lab.exe` after a successful build, or use `Run.cmd`. For editing without USB writes, use `Run-Offline.cmd` after building. `Build-and-Run.cmd` also runs the tests, publishes a framework-dependent build and copies the license notices. It replaces the generated `A75Lab/build` folder; do not store personal files there.
+Stop if tests, publishing or license copying fails. Launch `../A75-Release-Final/A75 Control Lab.exe` after a successful build. Keep all published DLLs and license files together. The legacy `Build-and-Run.cmd`, `Run.cmd` and `Run-Offline.cmd` scripts still use `A75Lab/build`; they do not launch this separate release folder. `Build-and-Run.cmd` replaces that generated folder, so do not store personal files there.
 
 For development in Visual Studio 2026, open `DrunkDeerDriver.sln`, set `WpfApp` as the startup project and use Ctrl+F5 for incremental builds. See [START-HERE.txt](START-HERE.txt) for additional information.
 

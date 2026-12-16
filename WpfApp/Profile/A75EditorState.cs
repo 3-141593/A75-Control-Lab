@@ -95,6 +95,7 @@ internal static class A75EditorState
 
     internal static bool SameDraft(A75Draft a, A75Draft b)
     {
+        if(a.MacroBindings.Count!=b.MacroBindings.Count || a.MacroBindings.Any(kv=>!b.MacroBindings.TryGetValue(kv.Key,out var value)||kv.Value!=value))return false;
         // Keep stored preferences even when the current effect doesn't use them.
         if (a.Mode != b.Mode || a.Speed != b.Speed || a.Brightness != b.Brightness ||
             a.DisplayBrightness() != b.DisplayBrightness() || a.Palette != b.Palette) return false;

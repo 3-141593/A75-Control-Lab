@@ -28,7 +28,7 @@ namespace WpfApp;
 
 // The visual editor has no transport or HID dependency. All operations are
 // local edits on a private copy; export regenerates validated packet plans.
-internal sealed class A75ProtocolPreview : System.Windows.Controls.UserControl
+internal sealed partial class A75ProtocolPreview : System.Windows.Controls.UserControl
 {
     private readonly A75Draft draft;
     private readonly Action<A75Draft>? save;
@@ -41,6 +41,16 @@ internal sealed class A75ProtocolPreview : System.Windows.Controls.UserControl
     private readonly Border swatch = new(){Width=42,Height=34,CornerRadius=new CornerRadius(5)};
     private readonly Dictionary<int,Button> keyButtons = new();
     private readonly List<(int Value,Button Button)> layers = new(), effects = new(), palettes = new();
+    private readonly System.Windows.Threading.DispatcherTimer previewTimer = new(){Interval=TimeSpan.FromMilliseconds(50)};
+    private readonly System.Diagnostics.Stopwatch previewClock = new();
+    private double previewPhase;
+    private bool previewPaused;
+    private Window? previewWindow;
+    private Button previewPause=null!;
+    private Border colourCard=null!;
+    private TextBlock colourHeading=null!,colourNote=null!;
+    private WrapPanel customSelection=null!,customEdit=null!;
+    private readonly Dictionary<int,SolidColorBrush> previewBrushes=new();
     private readonly HashSet<int> selectedLeds = new();
     private readonly Slider brightness = new(){Style=null,Minimum=1,Maximum=10,IsMoveToPointEnabled=true,TickFrequency=1,IsSnapToTickEnabled=true,Width=205};
     private readonly Slider speed = new(){Style=null,Minimum=1,Maximum=10,IsMoveToPointEnabled=true,TickFrequency=1,IsSnapToTickEnabled=true,Width=205};
@@ -74,7 +84,6 @@ internal sealed class A75ProtocolPreview : System.Windows.Controls.UserControl
     private Action? cancelDrag;
     private static readonly string[] Effects=["Lighting off","Rotate Marquee","Always light","Spectrum","Breath","Light by press","Stars","Wave Spectrum","Center Surfing","Surfing down","Ripple","Glowing Fish","Colorful fountain","Traffic","Gluttonous Snake","Repeat Surfing","Surfing Cross","Laser Key","Random Fountain","Custom light"];
     private static readonly string[] PaletteNames=["Preset 0 (unknown)","Red","Green","Blue","Yellow","Magenta","Cyan","White"];
-    private static readonly int[] PaletteColors=[0x999999,0xff0000,0x00ff00,0x0000ff,0xffff00,0xff00ff,0x00ffff,0xffffff];
     private static SolidColorBrush B(int rgb)=>new(Color.FromRgb((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb));
     // Opaque equivalents of the main app's DdBgBase / DdSurface / DdKeyBg tokens.
     private static readonly Brush Ink=B(0xf2f2f2),Muted=B(0xaeb6bf),Accent=A75BoardChrome.Accent,Line=A75BoardChrome.Line,White=B(0xffffff),Soft=B(0x39284d),
@@ -141,6 +150,28 @@ internal sealed class A75ProtocolPreview : System.Windows.Controls.UserControl
         speed.ValueChanged+=(_,_)=>{if(ready){draft.Speed=A75SliderScale.SpeedToWire((int)speed.Value);Dirty();Refresh();}};
         hex.TextChanged+=(_,_)=>{if(TryRgb(out int v))swatch.Background=B(v);};
         
+        previewTimer.Tick+=(_,_)=>
+        {
+            if(!ShouldAnimate()){UpdatePreviewTimer();return;}
+            previewPhase+=Math.Min(previewClock.Elapsed.TotalSeconds,.2)*A75LightingPreview.CyclesPerSecond(draft.Mode,draft.Speed);
+            previewClock.Restart();RenderLightingFrame();
+        };
+        Loaded+=(_,_)=>
+        {
+            if(previewWindow!=null)previewWindow.StateChanged-=OnPreviewWindowStateChanged;
+            previewWindow=Window.GetWindow(this);
+            if(previewWindow!=null)previewWindow.StateChanged+=OnPreviewWindowStateChanged;
+            UpdatePreviewTimer();
+        };
+        Unloaded+=(_,_)=>
+        {
+            StopPreviewTimer();
+            if(previewWindow!=null)previewWindow.StateChanged-=OnPreviewWindowStateChanged;
+            previewWindow=null;
+        };
+        IsVisibleChanged+=(_,_)=>UpdatePreviewTimer();
+        Loaded+=(_,_)=>{WpfApp.Macros.A75MacroStore.Changed-=OnMacroLibraryChanged;WpfApp.Macros.A75MacroStore.Changed+=OnMacroLibraryChanged;};
+        Unloaded+=(_,_)=>WpfApp.Macros.A75MacroStore.Changed-=OnMacroLibraryChanged;
         ready=true;ShowPage(globalLighting);
     }
     private void UseCapturedSettings()
@@ -161,7 +192,9 @@ internal sealed class A75ProtocolPreview : System.Windows.Controls.UserControl
         string extra=draft.HasAdditionalFnAssignments ? "\n\nAdditional Fn/Fn2 assignments are experimental; they may behave as tap/hold keys or trigger internal shortcuts. Original special keys remain protected." : "";
         if(risks.Length>0)extra+="\n\nDANGEROUS ASSIGNMENTS:\n"+string.Join("\n\n",risks);
         if(draft.HasAdditionalFnAssignments && MessageBox.Show(Window.GetWindow(this),"Replace all three hardware key layers with the captured baseline plus this local draft? Existing hardware-only remaps will be overwritten. Close the official driver, keep a backup keyboard available, and stop typing during the write. No automatic retries."+extra,"Confirm additional Fn/Fn2 assignments",System.Windows.MessageBoxButton.YesNo,System.Windows.MessageBoxImage.Warning,System.Windows.MessageBoxResult.No)!=System.Windows.MessageBoxResult.Yes)return;
-        A75RgbTrial.ApplyRemap(draft,fnPermission);SaveDraft();SetText(status,"Remap saved and sent.",Ink);(Window.GetWindow(this) as MainWindow)?.ShowEditorBanner("Remap saved and sent");
+        try{A75RgbTrial.ApplyRemap(draft,fnPermission);WpfApp.Macros.A75MacroRuntime.Current?.Activate(draft);}
+        catch{WpfApp.Macros.A75MacroRuntime.Current?.Deactivate();throw;}
+        SaveDraft();SetText(status,"Remap saved and sent.",Ink);(Window.GetWindow(this) as MainWindow)?.ShowEditorBanner("Remap saved and sent");
     }
     private void ApplyRgbTrial()
     {
@@ -176,13 +209,37 @@ internal sealed class A75ProtocolPreview : System.Windows.Controls.UserControl
     private bool TryRgb(out int v){string h=hex.Text.Trim().TrimStart('#');v=0;return h.Length==6&&int.TryParse(h,NumberStyles.HexNumber,CultureInfo.InvariantCulture,out v);}
     private void ShowPage(bool isLighting)
     {
-        CloseDiagnostics();cancelDrag?.Invoke();cancelDrag=null;lighting=isLighting;if(hardwareApply!=null)hardwareApply.Visibility=Visibility.Visible;content.Children.Clear();keyButtons.Clear();layers.Clear();effects.Clear();palettes.Clear();fnTargets.Clear();
+        StopPreviewTimer();CloseDiagnostics();cancelDrag?.Invoke();cancelDrag=null;lighting=isLighting;if(hardwareApply!=null)hardwareApply.Visibility=Visibility.Visible;content.Children.Clear();keyButtons.Clear();previewBrushes.Clear();layers.Clear();effects.Clear();palettes.Clear();fnTargets.Clear();
         // Reparent shared controls safely when switching pages.
         foreach(var item in new FrameworkElement[]{detail,selectionText,hex,swatch,brightness,speed,brightLabel,speedLabel})
             if(item.Parent is Panel p)p.Children.Remove(item);
         Highlight(remapTab,!lighting);Highlight(lightTab,lighting);
         if(lighting)BuildLightingPage();else BuildRemapPage();
         Refresh();
+    }
+    private void OnPreviewWindowStateChanged(object? sender,EventArgs e)=>UpdatePreviewTimer();
+    private bool ShouldAnimate()=>ready&&lighting&&IsLoaded&&IsVisible&&previewWindow?.WindowState!=WindowState.Minimized&&!previewPaused&&A75LightingPreview.IsAnimated(draft.Mode);
+    private void StopPreviewTimer(){previewTimer.Stop();previewClock.Reset();}
+    private void UpdatePreviewTimer()
+    {
+        if(!ShouldAnimate()){StopPreviewTimer();return;}
+        if(!previewTimer.IsEnabled){previewClock.Restart();previewTimer.Start();}
+    }
+    private void RenderLightingFrame()
+    {
+        if(!lighting)return;
+        foreach(var k in A75VisualLayout.Keys)
+        {
+            if(!keyButtons.TryGetValue(k.LedSlot,out var b))continue;
+            int rgb=A75LightingPreview.Sample(draft,k,previewPhase);
+            if(rgb==0){b.Background=KeyBg;b.Foreground=Ink;continue;}
+            var colour=Color.FromRgb((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb);
+            if(!previewBrushes.TryGetValue(k.LedSlot,out var brush)){brush=new SolidColorBrush(colour);previewBrushes.Add(k.LedSlot,brush);}
+            else if(brush.IsFrozen){brush=new SolidColorBrush(colour);previewBrushes[k.LedSlot]=brush;}
+            else if(brush.Color!=colour)brush.Color=colour;
+            if(!ReferenceEquals(b.Background,brush))b.Background=brush;
+            b.Foreground=Contrast(rgb);
+        }
     }
     private Viewbox KeyboardView()
     {
@@ -336,11 +393,11 @@ internal sealed class A75ProtocolPreview : System.Windows.Controls.UserControl
         media.Children.Add(DestinationGroup("Playback",[[0x195,0x193,0x194,0x196]],108));
         var categories=new WrapPanel{Margin=new Thickness(0,12,0,0)};
         var categoryBody=new StackPanel();
-        var pages=new[]{("Keyboard",(UIElement)dest),("Numpad",(UIElement)numPanel),("Large keys",(UIElement)extra),("Modifiers",(UIElement)modifiers),("Multimedia",(UIElement)media)};
+        var pages=new[]{("Keyboard",(UIElement)dest),("Numpad",(UIElement)numPanel),("Large keys",(UIElement)extra),("Modifiers",(UIElement)modifiers),("Multimedia",(UIElement)media),("Macro",BuildMacroPage())};
         var categoryButtons=new List<Button>();
         void SelectCategory(int index)
         {
-            categoryBody.Children.Clear();categoryBody.Children.Add(pages[index].Item2);
+            remapCategory=index;categoryBody.Children.Clear();categoryBody.Children.Add(pages[index].Item2);
             for(int i=0;i<categoryButtons.Count;i++)
             {
                 var b=categoryButtons[i];bool active=i==index;
@@ -354,8 +411,8 @@ internal sealed class A75ProtocolPreview : System.Windows.Controls.UserControl
         }
         assignmentChoices.Children.Add(categories);
         assignmentChoices.Children.Add(new Border{Child=categoryBody,Background=Board,BorderBrush=Line,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(8),Padding=new Thickness(12),Margin=new Thickness(0,0,0,12)});
-        targetPanel.Children.Add(assignmentChoices);SelectCategory(0);
-        var reset=new WrapPanel();reset.Children.Add(Btn("Restore selected key",()=>{if(A75RgbTrial.CanEditRemap(layer,slot)){draft.Remaps.Remove(layer*128+slot);Dirty();Refresh();}else SetText(status,"Selected key is protected; nothing to restore.",Muted);}));reset.Children.Add(Btn("Restore this layer",()=>{foreach(int i in draft.Remaps.Keys.Where(k=>k/128==layer).ToArray())draft.Remaps.Remove(i);Dirty();Refresh();}));reset.Children.Add(Btn("Remove additional Fn/Fn2 assignments",()=>{
+        targetPanel.Children.Add(assignmentChoices);SelectCategory(Math.Clamp(remapCategory,0,pages.Length-1));
+        var reset=new WrapPanel();reset.Children.Add(Btn("Restore selected key",()=>{if(A75RgbTrial.CanEditRemap(layer,slot)){A75MacroAssignments.Remove(draft,layer*128+slot);draft.Remaps.Remove(layer*128+slot);Dirty();Refresh();}else SetText(status,"Selected key is protected; nothing to restore.",Muted);}));reset.Children.Add(Btn("Restore this layer",()=>{foreach(int i in draft.Remaps.Keys.Where(k=>k/128==layer).ToArray()){draft.MacroBindings.Remove(i);draft.Remaps.Remove(i);}Dirty();Refresh();}));reset.Children.Add(Btn("Remove additional Fn/Fn2 assignments",()=>{
             int count=draft.RemoveAdditionalFnAssignments();if(count>0){Dirty();Refresh();}
             SetText(status,$"Removed {count} additional Fn/Fn2 assignments locally. Save & apply to keep this cleanup. No USB writes.",Muted);
         }));targetPanel.Children.Add(reset);content.Children.Add(Card(targetPanel));
@@ -389,7 +446,7 @@ internal sealed class A75ProtocolPreview : System.Windows.Controls.UserControl
             string? risk=A75FnPermissions.RiskReason(slot,usage);
             if(risk!=null && MessageBox.Show(Window.GetWindow(this),risk+"\n\nForce this assignment into the local draft? No hardware write occurs until Save & apply.","Risky Fn/Fn2 assignment",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         }
-        int id=layer*128+slot;if(usage==-1)draft.Remaps.Remove(id);else draft.Remaps[id]=usage;Dirty();Refresh();
+        int id=layer*128+slot;A75MacroAssignments.Remove(draft,id);if(usage==-1)draft.Remaps.Remove(id);else draft.Remaps[id]=usage;Dirty();Refresh();
     }
     private void BuildLightingPage()
     {
@@ -401,18 +458,26 @@ internal sealed class A75ProtocolPreview : System.Windows.Controls.UserControl
             var choices=Row();var local=Btn("Profile-specific",()=>setLightingScope(false));var shared=Btn("Global",()=>setLightingScope(true));
             Highlight(local,!globalLighting);Highlight(shared,globalLighting);choices.Children.Add(local);choices.Children.Add(shared);scope.Children.Add(choices);content.Children.Add(Card(scope));
         }
-        var panel=new StackPanel();Heading(panel,"Lighting preview","Select Custom light to colour individual keys. Click to toggle a key; drag a rectangle to select a group. Ctrl/Shift-drag adds to the selection; Shift-click selects a range.");panel.Children.Add(KeyboardView());selectionText.Margin=new Thickness(0,10,0,0);panel.Children.Add(selectionText);content.Children.Add(Card(panel));
+        var panel=new StackPanel();Heading(panel,"Lighting preview","Local simulation · actual firmware patterns and timing may differ.");panel.Children.Add(KeyboardView());selectionText.Margin=new Thickness(0,10,0,0);panel.Children.Add(selectionText);
+        previewPause=Btn(previewPaused?"Resume preview":"Pause preview",()=>{previewPaused=!previewPaused;previewPause.Content=previewPaused?"Resume preview":"Pause preview";UpdatePreviewTimer();});previewPause.HorizontalAlignment=HorizontalAlignment.Left;previewPause.Margin=new Thickness(0,8,0,0);panel.Children.Add(previewPause);content.Children.Add(Card(panel));
         var settings=new StackPanel();Heading(settings,"Lighting effects");var grid=new System.Windows.Controls.Primitives.UniformGrid{Columns=5};
         // Match the official driver's visual order, not the wire code order.
-        foreach(int n in new[]{0,19,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18}){int v=n;var b=Btn(Effects[n],()=>{draft.Mode=v;Dirty();Refresh();});b.FontSize=12;b.Content=Text(Effects[n],12);effects.Add((v,b));grid.Children.Add(b);}settings.Children.Add(grid);
+        foreach(int n in new[]{0,19,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18}){int v=n;var b=Btn(Effects[n],()=>{if(draft.Mode!=v){draft.Mode=v;previewPhase=0;previewClock.Restart();}Dirty();Refresh();});b.FontSize=12;b.Content=Text(Effects[n],12);effects.Add((v,b));grid.Children.Add(b);}settings.Children.Add(grid);
         var sl=new WrapPanel();var bp=new StackPanel{Margin=new Thickness(0,8,24,8)};bp.Children.Add(brightLabel);bp.Children.Add(brightness);sl.Children.Add(bp);var sp=new StackPanel{Margin=new Thickness(0,8,0,8)};sp.Children.Add(speedLabel);sp.Children.Add(speed);sl.Children.Add(sp);settings.Children.Add(sl);settings.Children.Add(Text("Brightness has nine physical levels: 5 and 6 are equivalent. Speed has ten distinct levels.",12,Muted));
-        var pTitle=Text("Static colour presets",14,Ink,true);settings.Children.Add(pTitle);var pr=new WrapPanel();for(int i=1;i<PaletteNames.Length;i++){int v=i;var b=Btn(PaletteNames[i],()=>{draft.Palette=v;Dirty();Refresh();});palettes.Add((v,b));pr.Children.Add(b);}settings.Children.Add(pr);content.Children.Add(Card(settings));
-        customPanel=new StackPanel();Heading(customPanel,"Custom per-key colour","Unassigned/off LEDs use the same neutral dark keycaps as Remap (actual RGB is black). Select keys above, then apply a precise colour. Custom mode uses fixed brightness 10 / speed 7 (display scale).");
-        var selectRow=new WrapPanel();selectAll=Btn("Select all 82 keys",()=>{selectedLeds.UnionWith(A75LightingProtocol.Slots());Refresh();});clearSelection=Btn("Clear selection",()=>{selectedLeds.Clear();ledAnchor=-1;Refresh();});selectRow.Children.Add(selectAll);selectRow.Children.Add(clearSelection);customPanel.Children.Add(selectRow);
-        var colors=new WrapPanel();for(int i=1;i<PaletteColors.Length;i++){int v=PaletteColors[i];var b=Btn(PaletteNames[i],()=>{hex.Text=$"#{v:X6}";ApplyColour();});b.Background=B(v);b.Foreground=Contrast(v);b.ToolTip=$"Apply #{v:X6} to selected keys";colors.Children.Add(b);}customPanel.Children.Add(colors);
-        var edit=new WrapPanel();hex.Margin=new Thickness(0,0,7,6);swatch.Margin=new Thickness(0,0,7,6);edit.Children.Add(hex);edit.Children.Add(swatch);
-        pickerButton=Btn("Open colour picker",()=>{using var picker=new System.Windows.Forms.ColorDialog{FullOpen=true};if(TryRgb(out int v))picker.Color=System.Drawing.Color.FromArgb((v>>16)&255,(v>>8)&255,v&255);if(picker.ShowDialog()==System.Windows.Forms.DialogResult.OK)hex.Text=$"#{picker.Color.R:X2}{picker.Color.G:X2}{picker.Color.B:X2}";});edit.Children.Add(pickerButton);
-        applyColour=Btn("Apply colour to selected keys",ApplyColour,true);edit.Children.Add(applyColour);customPanel.Children.Add(edit);content.Children.Add(Card(customPanel));
+        content.Children.Add(Card(settings));
+        customPanel=new StackPanel();colourHeading=Text("Colour",17,Ink,true);customPanel.Children.Add(colourHeading);
+        colourNote=Text("",12,Muted);colourNote.Margin=new Thickness(0,4,0,10);customPanel.Children.Add(colourNote);
+        customSelection=new WrapPanel();selectAll=Btn("Select all 82 keys",()=>{selectedLeds.UnionWith(A75LightingProtocol.Slots());Refresh();});clearSelection=Btn("Clear selection",()=>{selectedLeds.Clear();ledAnchor=-1;Refresh();});customSelection.Children.Add(selectAll);customSelection.Children.Add(clearSelection);customPanel.Children.Add(customSelection);
+        var colors=new WrapPanel();for(int i=1;i<PaletteNames.Length;i++)
+        {
+            int index=i,rgb=A75LightingPreview.PaletteRgb(i);
+            var b=Btn(PaletteNames[i],()=>{if(draft.Mode==2){draft.Palette=index;Dirty();Refresh();}else if(draft.Mode==19){hex.Text=$"#{rgb:X6}";ApplyColour();}});
+            palettes.Add((index,b));colors.Children.Add(b);
+        }
+        customPanel.Children.Add(colors);
+        customEdit=new WrapPanel();hex.Margin=new Thickness(0,0,7,6);swatch.Margin=new Thickness(0,0,7,6);customEdit.Children.Add(hex);customEdit.Children.Add(swatch);
+        pickerButton=Btn("Open colour picker",()=>{using var picker=new System.Windows.Forms.ColorDialog{FullOpen=true};if(TryRgb(out int v))picker.Color=System.Drawing.Color.FromArgb((v>>16)&255,(v>>8)&255,v&255);if(picker.ShowDialog()==System.Windows.Forms.DialogResult.OK)hex.Text=$"#{picker.Color.R:X2}{picker.Color.G:X2}{picker.Color.B:X2}";});customEdit.Children.Add(pickerButton);
+        applyColour=Btn("Apply colour to selected keys",ApplyColour,true);customEdit.Children.Add(applyColour);customPanel.Children.Add(customEdit);colourCard=Card(customPanel);content.Children.Add(colourCard);
     }
     private void ApplyColour(){if(draft.Mode!=19)throw new InvalidOperationException("Select Custom light first.");if(!TryRgb(out int v))throw new ArgumentException("Enter exactly six hexadecimal digits.");if(selectedLeds.Count==0)throw new InvalidOperationException("Click at least one key on the keyboard.");foreach(int s in selectedLeds)draft.Colors[s]=v;Dirty();Refresh();}
     private static string EntryName(byte[] entry)
@@ -429,14 +494,17 @@ internal sealed class A75ProtocolPreview : System.Windows.Controls.UserControl
         {
             if(lighting)
             {
-                var b=keyButtons[k.LedSlot];bool selected=selectedLeds.Contains(k.LedSlot);int rgb=draft.Mode switch{19=>draft.Colors.GetValueOrDefault(k.LedSlot),2=>PaletteColors[draft.Palette],_=>0};
-                b.Content=k.Label;bool coloured=(draft.Mode is 19 or 2)&&rgb!=0;b.Background=coloured?B(rgb):KeyBg;b.Foreground=coloured?Contrast(rgb):Ink;
-                b.BorderBrush=selected&&draft.Mode==19?Accent:Line;b.BorderThickness=new Thickness(selected&&draft.Mode==19?3:1);b.IsEnabled=draft.Mode==19;b.ToolTip=$"{k.Label} · LED 0x{k.LedSlot+128:X2} · #{rgb:X6}";
+                var b=keyButtons[k.LedSlot];bool customMode=draft.Mode==19,selected=selectedLeds.Contains(k.LedSlot);
+                b.Content=k.Label;
+                b.BorderBrush=selected&&customMode?Accent:Line;b.BorderThickness=new Thickness(selected&&customMode?3:1);
+                // Preset caps are display-only, but must not use the disabled style's 50% opacity.
+                b.IsEnabled=true;b.IsHitTestVisible=customMode;b.Focusable=customMode;b.IsTabStop=customMode;
+                b.ToolTip=customMode?$"{k.Label} · LED 0x{k.LedSlot+128:X2} · #{draft.Colors.GetValueOrDefault(k.LedSlot):X6}":null;
             }
             else
             {
                 var b=keyButtons[k.RemapSlot];bool editable=A75RgbTrial.CanEditRemap(layer,k.RemapSlot);bool edited=draft.Remaps.ContainsKey(layer*128+k.RemapSlot);var entry=remap.Entry(layer,k.RemapSlot);
-                string current=EntryName(entry);string caption=layer==1&&!edited?k.Label:current=="Captured / inherit"?"—":current=="Captured special"?"Special":current;
+                string current=draft.MacroBindings.TryGetValue(layer*128+k.RemapSlot,out var macroBinding)?"Macro: "+(WpfApp.Macros.A75MacroStore.Find(macroBinding.MacroId)?.Name??"Deleted"):EntryName(entry);string caption=layer==1&&!edited?k.Label:current=="Captured / inherit"?"—":current=="Captured special"?"Special":current;
                 var labels=new StackPanel();var first=Text(k.Label,12,Ink,true);first.TextAlignment=TextAlignment.Center;labels.Children.Add(first);if(caption!=k.Label){var second=Text(caption,10,Muted);second.TextAlignment=TextAlignment.Center;labels.Children.Add(second);}b.Content=labels;
                 b.Background=edited?Edited:KeyBg;b.Foreground=Ink;b.BorderBrush=k.RemapSlot==slot?Accent:Line;b.BorderThickness=new Thickness(k.RemapSlot==slot?3:1);b.ToolTip=$"{k.Label} · {current} · slot {k.RemapSlot:X2}"+(editable?"":" · protected");
             }
@@ -444,16 +512,27 @@ internal sealed class A75ProtocolPreview : System.Windows.Controls.UserControl
         if(lighting)
         {
             foreach(var (v,b) in effects)Highlight(b,v==draft.Mode);
-            foreach(var (v,b) in palettes){b.Background=B(PaletteColors[v]);b.Foreground=Contrast(PaletteColors[v]);b.BorderBrush=v==draft.Palette?Accent:Line;b.BorderThickness=new Thickness(v==draft.Palette?3:1);b.IsEnabled=draft.Mode==2;}
             bool custom=draft.Mode==19,off=draft.Mode==0,still=draft.Mode==2;
-            brightness.IsEnabled=!custom&&!off;speed.IsEnabled=!custom&&!off&&!still;customPanel.IsEnabled=custom;
+            foreach(var (v,b) in palettes)
+            {
+                int rgb=A75LightingPreview.PaletteRgb(v);bool chosen=still&&v==draft.Palette;
+                b.Background=B(rgb);b.Foreground=Contrast(rgb);b.BorderBrush=chosen?Accent:Line;b.BorderThickness=new Thickness(chosen?3:1);
+                b.ToolTip=still?$"Set Always light to {PaletteNames[v]}":$"Apply #{rgb:X6} to selected keys";
+            }
+            brightness.IsEnabled=!custom&&!off;speed.IsEnabled=!custom&&!off&&!still;
+            colourCard.Visibility=custom||still?Visibility.Visible:Visibility.Collapsed;
+            colourHeading.Text=custom?"Custom per-key colour":"Colour";
+            colourNote.Text=custom?"Click or drag to select keys; Ctrl/Shift-drag adds, Shift-click selects a range. Unassigned/off LEDs are black. Custom brightness 10 / speed 7 are fixed.":"Choose a colour for the whole keyboard. Always light supports the seven captured firmware colours.";
+            customSelection.Visibility=customEdit.Visibility=custom?Visibility.Visible:Visibility.Collapsed;
+            previewPause.Visibility=A75LightingPreview.IsAnimated(draft.Mode)?Visibility.Visible:Visibility.Collapsed;
             // Show actual effective wire values without overwriting saved slider preferences.
             ready=false;
             try { brightness.Value=custom||off?10:draft.DisplayBrightness();speed.Value=A75SliderScale.SpeedToDisplay(draft.EffectiveSpeed()); }
             finally { ready=true; }
             SetText(brightLabel,off?"Brightness — off":custom?"Brightness  10 / 10 (fixed)":$"Brightness  {draft.DisplayBrightness()} / 10");
             SetText(speedLabel,off||still?"Speed — not applicable":custom?"Speed  7 / 10 (fixed)":$"Speed  {draft.Speed+1} / 10");
-            SetText(selectionText,custom?$"{selectedLeds.Count} of 82 keys selected. {draft.Colors.Count} saved colour entries in draft.":draft.Mode==2?"Static colour preview. Select a palette below.":draft.Mode==0?"Lighting off.":"Animation mode selected. Animation itself is not simulated.",Muted);
+            SetText(selectionText,custom?$"{selectedLeds.Count} of 82 keys selected. {draft.Colors.Count} saved colour entries in draft.":still?"Always light · choose a colour below.":off?"Lighting off.":$"{Effects[draft.Mode]} · simulated preview{(draft.Mode is 5 or 10 or 17?" with sample key presses":"")}.",Muted);
+            RenderLightingFrame();UpdatePreviewTimer();
         }
         else
         {

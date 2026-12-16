@@ -59,6 +59,7 @@ public sealed record A75Draft
     public int Palette { get; set; } = 1;
     public Dictionary<int,int> Remaps { get; set; } = new(); // key = layer*128 + slot; -2 Fn, -3 Fn2
     public Dictionary<int,int> Colors { get; set; } = new();
+    public Dictionary<int,A75MacroBinding> MacroBindings { get; set; } = new();
     // Keep legacy drafts readable and reversible; do not silently mutate saved profiles.
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasAdditionalFnAssignments => Remaps.Values.Any(v=>v is -2 or -3);
@@ -70,6 +71,7 @@ public sealed record A75Draft
     }
     public A75CapturedProtocol BuildRemap()
     {
+        A75MacroAssignments.Validate(this);
         var p = new A75CapturedProtocol();
         foreach(var (key,value) in Remaps)
         {
@@ -91,5 +93,5 @@ public sealed record A75Draft
         if(Speed<0 || Speed>9 || Brightness<1 || Brightness>9 || Palette<0 || Palette>7)throw new ArgumentException("Invalid lighting setting");
         return Mode==19 ? A75LightingProtocol.Custom(Colors) : [A75CapturedProtocol.Lighting(Mode,EffectiveSpeed(),EffectiveBrightness(),Mode==2?Palette:0)];
     }
-    public A75Draft Copy() => this with { Remaps=new(Remaps),Colors=new(Colors) };
+    public A75Draft Copy() => this with { Remaps=new(Remaps),Colors=new(Colors),MacroBindings=MacroBindings.ToDictionary(kv=>kv.Key,kv=>kv.Value with { }) };
 }

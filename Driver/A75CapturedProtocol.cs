@@ -80,7 +80,7 @@ public sealed class A75CapturedProtocol
         IsEditablePhysicalSlot(slot) && !(layer==3 && slot is (0 or 44 or 92));
     // Standard keyboard-page usages only. Consumer/media controls use a different
     // legacy firmware encoding and must not be passed to this builder as HID keys.
-    public static bool IsSupportedHidUsage(int usage) => usage is >=4 and <=0x65 or >=0xe0 and <=0xe6;
+    public static bool IsSupportedHidUsage(int usage) => usage is >=4 and <=0x65 or >=0x68 and <=0x73 or >=0xe0 and <=0xe6;
     // Store consumer actions in a separate destination namespace, not as keyboard HID usages.
     // 0x90..0x96 are the exact legacy command bytes captured on firmware 0x0027.
     public static bool IsSupportedMediaUsage(int usage) => usage is >=0x190 and <=0x196;
