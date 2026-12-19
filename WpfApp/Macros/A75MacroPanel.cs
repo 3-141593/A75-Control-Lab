@@ -212,7 +212,7 @@ internal sealed class A75MacroPanel : System.Windows.Controls.UserControl
     }
     private void Manage()
     {
-        body.Children.Add(Text("Manage macros",18));body.Children.Add(Text("Hidden macros stay assigned and can be shown again here. Deleting a macro stops its assignments; restore or reassign those keys in Remap, then Save & apply.",12));
+        body.Children.Add(Text("Manage macros",18));body.Children.Add(Text("Hidden macros stay assigned and can be shown again here. Deleting a macro restores its previous key assignments. Saved profiles and open drafts are updated. Apply a profile if its mappings were not activated in this session.",12));
         foreach(var macro in A75MacroStore.All.ToArray())
         {
             var row=new StackPanel{Margin=new Thickness(0,0,0,10)};row.Children.Add(Text(macro.Name+(macro.Hidden?" (hidden)":"")));
@@ -221,7 +221,7 @@ internal sealed class A75MacroPanel : System.Windows.Controls.UserControl
             buttons.Children.Add(Btn("Delete",()=>{if(ConfirmDelete(macro)){A75MacroStore.Delete(macro.Id);runtime.Stop();if(editing.Id==macro.Id){editing=new();steps=new();}SelectPage(2);}}));row.Children.Add(buttons);body.Children.Add(row);
         }
     }
-    internal static bool ConfirmDelete(A75Macro macro)=>MessageBox.Show($"Delete '{macro.Name}'? Assigned keys will stop playing it. Restore or reassign them in Remap and apply the changes.","Delete macro",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes;
+    internal static bool ConfirmDelete(A75Macro macro)=>MessageBox.Show($"Delete '{macro.Name}'? This will restore its previous key assignments in saved profiles and open drafts. The active keyboard remap is restored when available; a failed write cancels deletion.","Delete macro",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes;
     private void Cleanup(){cleaned=true;if(runtime.Recording)runtime.EndRecording();runtime.RecordingStopped-=OnRecorded;runtime.Stop();}
     internal void RequestClose()=>Close();
     private void Close(){if(runtime.Recording)runtime.EndRecording();if(!ConfirmDiscard())return;Cleanup();close();}

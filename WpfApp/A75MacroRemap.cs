@@ -56,6 +56,12 @@ internal sealed partial class A75ProtocolPreview
             macroList.Children.Add(button);
         }
     }
+    internal void RestoreDeletedMacro(string id)
+    {
+        foreach(int key in draft.MacroBindings.Where(kv=>kv.Value.MacroId==id).Select(kv=>kv.Key).ToArray())A75MacroAssignments.Remove(draft,key);
+        foreach(int key in savedDraft.MacroBindings.Where(kv=>kv.Value.MacroId==id).Select(kv=>kv.Key).ToArray())A75MacroAssignments.Remove(savedDraft,key);
+        if(!lighting){Dirty();Refresh();}
+    }
     private void OnMacroLibraryChanged()
     {
         if(!Dispatcher.CheckAccess()){Dispatcher.BeginInvoke(OnMacroLibraryChanged);return;}

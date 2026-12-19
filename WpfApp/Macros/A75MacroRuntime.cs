@@ -13,6 +13,7 @@ internal sealed class A75MacroRuntime : IDisposable
     private readonly HookProc hookProc;
     private IntPtr hook;
     private Dictionary<int,string> bindings=new();
+    private A75Draft? appliedDraft;
     private readonly HashSet<int> triggerHeld=new();
     private readonly HashSet<int> swallowUps=new();
     private readonly HashSet<(int,bool)> recordedHeld=new();
@@ -40,7 +41,7 @@ internal sealed class A75MacroRuntime : IDisposable
         Stop();
         var next=draft.MacroBindings.Values.ToDictionary(b=>0x7c+b.TriggerUsage-0x68,b=>b.MacroId);
         if(next.Count>0){_=A75MacroStore.All;EnsureHook();}
-        bindings=next;
+        bindings=next;appliedDraft=draft.Copy();
     }
     internal void StartRecording()
     {
@@ -135,7 +136,17 @@ internal sealed class A75MacroRuntime : IDisposable
         });
     }
     internal void Stop(){playback?.Cancel();}
-    internal void Deactivate(){Stop();bindings=new();}
+    internal void Deactivate(){Stop();bindings=new();appliedDraft=null;}
+    internal void RestoreDeletedMacro(string id)
+    {
+        if(appliedDraft is null)return;
+        var restored=appliedDraft.Copy();
+        var affected=restored.MacroBindings.Where(kv=>kv.Value.MacroId==id).Select(kv=>kv.Key).ToArray();
+        if(affected.Length==0)return;
+        Stop();foreach(int key in affected)A75MacroAssignments.Remove(restored,key);
+        try{A75RgbTrial.ApplyRemap(restored);Activate(restored);}
+        catch{Deactivate();throw;}
+    }
     public void Dispose()
     {
         Stop();EndRecording();

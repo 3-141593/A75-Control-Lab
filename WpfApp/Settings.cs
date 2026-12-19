@@ -375,6 +375,7 @@ public record Settings() : INotifyPropertyChanged
     [JsonIgnore] private string a75SoundFile = "";
     [JsonIgnore] private int a75NotificationDurationMs = 2500;
     public bool A75WindowMaximized { get; set; }
+    public string A75WindowPlacement { get; set; } = "";
     public bool A75Rc3DurationMigrated { get; set; }
     public string A75SoundFile { get => a75SoundFile; set => SetField(ref a75SoundFile, value ?? "", nameof(A75SoundFile)); }
     public int A75NotificationDurationMs { get => a75NotificationDurationMs; set => SetField(ref a75NotificationDurationMs, Math.Clamp(value, 2000, 10000), nameof(A75NotificationDurationMs)); }

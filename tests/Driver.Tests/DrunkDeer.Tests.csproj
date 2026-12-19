@@ -26,6 +26,8 @@
     <Compile Include="..\..\WpfApp\UpdateIntegrity.cs" Link="Linked\UpdateIntegrity.cs" />
     <Compile Include="..\..\WpfApp\ViewModels\KeyboardCanvasViewModel.cs" Link="Linked\KeyboardCanvasViewModel.cs" />
     <Compile Include="..\..\WpfApp\Utilities\ObservableSet.cs" Link="Linked\ObservableSet.cs" />
+    <Compile Include="..\..\WpfApp\WindowPlacementBounds.cs" Link="Linked\WindowPlacementBounds.cs" />
+    <Compile Include="..\..\WpfApp\Macros\A75MacroStore.cs" Link="Linked\A75MacroStore.cs" />
     <Compile Include="..\..\WpfApp\AppVersion.cs" Link="Linked\AppVersion.cs" />
     <Compile Include="..\..\WpfApp\Profile\ProfileFileStore.cs" Link="Linked\ProfileFileStore.cs" />
   </ItemGroup>

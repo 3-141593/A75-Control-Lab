@@ -11,21 +11,13 @@
         Icon="/Resources/drunkdeer-control-logo.ico"
         MinHeight="640" MinWidth="1024"
         Height="1000" Width="1440"
-        WindowStyle="None" AllowsTransparency="True"
-        Background="Transparent"
+        WindowStyle="SingleBorderWindow" AllowsTransparency="False" ResizeMode="CanResize"
+        Background="{StaticResource DdBgBase}"
         Loaded="Window_Loaded" StateChanged="Window_StateChanged"
         PreviewKeyDown="OnWindowPreviewKeyDown"
         AllowDrop="True" PreviewDragOver="OnWindowPreviewDragOver" Drop="OnWindowDrop"
         RenderOptions.ClearTypeHint="Enabled"
         UseLayoutRounding="True">
-    <!-- Borderless window: WindowChrome gives back the standard drag-to-resize
-         edges and corners (CaptionHeight 0 leaves the custom title bar's own
-         drag handling alone). -->
-    <WindowChrome.WindowChrome>
-        <WindowChrome ResizeBorderThickness="6" CaptionHeight="0" GlassFrameThickness="0"
-                      CornerRadius="0" UseAeroCaptionButtons="False"/>
-    </WindowChrome.WindowChrome>
-
     <Window.Resources>
         <local:ProcessTriggerToNameConverter x:Key="ProcessTriggerToNameConverter"/>
         <local:ProcessToImageConverter x:Key="ProcessToImageConverter"/>
@@ -33,8 +25,8 @@
         <local:BoolToOpacityConverter x:Key="BoolToOpacityConverter"/>
     </Window.Resources>
 
-    <!-- Opaque outer pane; transparent window corners preserve the custom chrome. -->
-    <Border CornerRadius="{StaticResource DdRadiusXl}" BorderBrush="{StaticResource DdBorderMed}" BorderThickness="1"
+    <!-- Opaque client area inside the standard Windows frame. -->
+    <Border CornerRadius="0" BorderThickness="0"
             Background="{StaticResource DdBgGlass}" ClipToBounds="True"
             Name="OuterBorder">
         <Grid>
@@ -56,10 +48,9 @@
                 </Border>
             </Popup>
 
-            <!-- ==================== TITLE BAR ==================== -->
+            <!-- ==================== APPLICATION TOOLBAR ==================== -->
             <Border Grid.Row="0" Background="{StaticResource DdBgHeader}"
-                    CornerRadius="12,12,0,0"
-                    MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+                    CornerRadius="0">
                 <Grid Margin="14,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
@@ -166,27 +157,6 @@
                         </Grid>
                     </StackPanel>
 
-                    <!-- Window controls -->
-                    <StackPanel Grid.Column="5" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Click="MinimizeButton_Click" Style="{StaticResource MaterialDesignToolButton}"
-                                IsTabStop="False"
-                                Width="28" Height="28" Padding="0" Foreground="{StaticResource DdFg3}"
-                                AutomationProperties.Name="Minimize">
-                            <materialDesign:PackIcon Kind="WindowMinimize" Width="14" Height="14"/>
-                        </Button>
-                        <Button Name="MaximizeButton" Click="MaximizeButton_Click" Style="{StaticResource MaterialDesignToolButton}"
-                                IsTabStop="False"
-                                Width="28" Height="28" Padding="0" Foreground="{StaticResource DdFg3}" Margin="4,0,0,0"
-                                AutomationProperties.Name="Maximize">
-                            <materialDesign:PackIcon Name="MaximizeIcon" Kind="WindowMaximize" Width="14" Height="14"/>
-                        </Button>
-                        <Button Click="CloseButton_Click" Style="{StaticResource MaterialDesignToolButton}"
-                                IsTabStop="False"
-                                Width="28" Height="28" Padding="0" Foreground="{StaticResource DdFg3}" Margin="4,0,0,0"
-                                AutomationProperties.Name="Close">
-                            <materialDesign:PackIcon Kind="WindowClose" Width="14" Height="14"/>
-                        </Button>
-                    </StackPanel>
                 </Grid>
             </Border>
 

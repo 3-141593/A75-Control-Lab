@@ -15,7 +15,7 @@
 
 A75 Control Lab is an unofficial fork of [svumo/DrunkDeer-Control](https://github.com/svumo/DrunkDeer-Control), tailored specifically to the original A75. It combines a unified dark keyboard editor with locally saved profiles and automatic switching by hotkey or foreground application. It stays in the Windows system tray so profiles can switch while you play or work, without keeping the editor open.
 
-> **Original A75 only.** This project is not affiliated with DrunkDeer. The current release is **v1.0.0-rc.9.3**, a release candidate. Core functionality, including multimedia remapping, has been tested on the development keyboard. Not every remapping destination and combination has been individually verified. Other firmware versions and configurations are not supported. Do not flash or downgrade your keyboard just to use this utility.
+> **Original A75 only.** This project is not affiliated with DrunkDeer. The current release is **v1.0.0-rc.9.4**, a release candidate. Core functionality, including multimedia remapping, has been tested on the development keyboard. Not every remapping destination and combination has been individually verified. Other firmware versions and configurations are not supported. Do not flash or downgrade your keyboard just to use this utility.
 
 <p align="center">
   <img src="docs/screenshots/performance.png" alt="A75 Control Lab performance editor with per-key actuation and Rapid Trigger sensitivity" width="100%" />
@@ -82,7 +82,7 @@ A75 Pro, A75 Ultra, A75 Master and other DrunkDeer keyboards are not supported b
 
 **Requirement:** Install the [.NET 10 Desktop Runtime (Windows x64)](https://dotnet.microsoft.com/download/dotnet/10.0) from Microsoft before launching the application. Choose the **Desktop Runtime**, not the ASP.NET Core Runtime. The .NET SDK is not required for running the published application.
 
-1. Download `A75-Control-Lab-v1.0-RC9.3-Windows-x64.zip` from this fork's [Releases](../../releases) section.
+1. Download `A75-Control-Lab-v1.0-RC9.4-Windows-x64.zip` from this fork's [Releases](../../releases) section.
 2. Extract the ZIP to a permanent folder. Keep all included DLLs, configuration files and license notices together.
 3. Close the official DrunkDeer driver and any running A75 Control Lab instance.
 4. Launch `A75 Control Lab.exe`.

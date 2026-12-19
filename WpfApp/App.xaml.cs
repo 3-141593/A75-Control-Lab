@@ -161,7 +161,8 @@ namespace WpfApp
             }
 
             var mainWindow = ServiceProvider.GetRequiredService<MainWindow>();
-            mainWindow.Show();
+            if(WpfApp.MainWindow.ShouldStartMinimized)mainWindow.StartInTray();
+            else mainWindow.Show();
         }
 
         public static void Application_Exit()

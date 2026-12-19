@@ -58,7 +58,9 @@ namespace WpfApp
             KeyboardManager = keyboardManager;
             _webHidTransport = webHidTransport;
             InitializeComponent();
+            InitializeWindowPlacement();
             macroRuntime=new WpfApp.Macros.A75MacroRuntime(Dispatcher);
+            WpfApp.Macros.A75MacroStore.BeforeDelete+=RestoreDeletedMacroAssignments;
             macroRuntime.EditorOpen=()=>OptionsOverlay.Visibility==Visibility.Visible;
             macroRuntime.Error+=text=>ShowEditorBanner(text,true);
             ProfileManager.CurrentProfileChanged+=(_,_)=>macroRuntime.Stop();
@@ -125,6 +127,7 @@ namespace WpfApp
                     }
                 }
             }
+            SaveWindowPlacement();
             _shuttingDown = true;
             _a75PresenceTimer?.Stop();
             _forceClose = true;
@@ -171,6 +174,7 @@ namespace WpfApp
         protected override void OnSourceInitialized(EventArgs e)
         {
             base.OnSourceInitialized(e);
+            RestoreWindowPlacement();
 
             // WindowStyle=None + AllowsTransparency=True drops the taskbar
             // button's icon — push it explicitly to the native HWND so it
@@ -180,9 +184,7 @@ namespace WpfApp
             ApplyTaskbarIcon();
             ContentRendered += (_, _) => ApplyTaskbarIcon();
 
-            // For borderless transparent windows, Maximize covers the whole
-            // monitor (including the taskbar) unless we constrain it via
-            // WM_GETMINMAXINFO to the monitor's work area.
+            // Keep instance-control messages; Windows owns native frame geometry.
             var source = System.Windows.Interop.HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
             source?.AddHook(WindowProcHook);
 
@@ -446,36 +448,6 @@ namespace WpfApp
                 return IntPtr.Zero;
             }
 
-            if (msg == WM_GETMINMAXINFO)
-            {
-                var mmi = System.Runtime.InteropServices.Marshal.PtrToStructure<MINMAXINFO>(lParam);
-                IntPtr monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-                if (monitor != IntPtr.Zero)
-                {
-                    var info = new MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<MONITORINFO>() };
-                    if (GetMonitorInfo(monitor, ref info))
-                    {
-                        var work = info.rcWork;
-                        var screen = info.rcMonitor;
-                        mmi.ptMaxPosition.x = work.left - screen.left;
-                        mmi.ptMaxPosition.y = work.top - screen.top;
-                        mmi.ptMaxSize.x = work.right - work.left;
-                        mmi.ptMaxSize.y = work.bottom - work.top;
-                        mmi.ptMaxTrackSize.x = mmi.ptMaxSize.x;
-                        mmi.ptMaxTrackSize.y = mmi.ptMaxSize.y;                        // Handling this message ourselves skips WPF's own MinWidth/
-                        // MinHeight enforcement, so pass the minimum to Windows too
-                        // (device pixels). Without it the window could be dragged
-                        // smaller than the layout, clipping the title-bar buttons
-                        // and the rounded right edge.
-                        var toDevice = System.Windows.Interop.HwndSource.FromHwnd(hwnd)?.CompositionTarget?.TransformToDevice;
-                        double sx = toDevice?.M11 ?? 1.0, sy = toDevice?.M22 ?? 1.0;
-                        mmi.ptMinTrackSize.x = (int)Math.Ceiling(MinWidth * sx);
-                        mmi.ptMinTrackSize.y = (int)Math.Ceiling(MinHeight * sy);
-                        System.Runtime.InteropServices.Marshal.StructureToPtr(mmi, lParam, true);
-                    }
-                }
-                handled = true;
-            }
             return IntPtr.Zero;
         }
 
@@ -1103,6 +1075,20 @@ namespace WpfApp
             editorBannerTimer.Start();
         }
 
+        private void RestoreDeletedMacroAssignments(string id)
+        {
+            var changes=ProfileManager.Profiles.Where(p=>p.A75Draft?.MacroBindings.Values.Any(b=>b.MacroId==id)==true)
+                .Select(p=>(Item:p,Draft:p.A75Draft!.Copy())).ToArray();
+            foreach(var change in changes)
+            {
+                foreach(int key in change.Draft.MacroBindings.Where(kv=>kv.Value.MacroId==id).Select(kv=>kv.Key).ToArray())A75MacroAssignments.Remove(change.Draft,key);
+                _=change.Draft.BuildRemap();
+            }
+            macroRuntime.RestoreDeletedMacro(id);
+            foreach(var change in changes)ProfileManager.SaveA75Draft(change.Item,change.Draft);
+            foreach(var editor in _a75Editors.Values)editor.RestoreDeletedMacro(id);
+        }
+
         internal void ShowMacroManager(string? id=null,bool editor=false)
         {
             EndDirectRecording();macroRuntime.Stop();
@@ -1168,6 +1154,8 @@ namespace WpfApp
 
         private void HideToTray()
         {
+            SaveWindowPlacement();
+            ShowInTaskbar=false;
             Hide();
         }
 
@@ -1845,6 +1833,8 @@ namespace WpfApp
         protected override void OnClosed(EventArgs e)
         {
             _windowClosed = true;
+            placementSaveTimer.Stop();
+            WpfApp.Macros.A75MacroStore.BeforeDelete-=RestoreDeletedMacroAssignments;
             macroRuntime.Dispose();
             foreach (var handler in directHandlers.Values)
                 handler.Unregister();
@@ -2570,6 +2560,8 @@ namespace WpfApp
 
         private void Window_Loaded(object sender, RoutedEventArgs e)
         {
+            if(windowInitialized)return;
+            windowInitialized=true;
             // Force the taskbar icon. The XAML Icon="..." attribute is
             // unreliable with AllowsTransparency=True + WindowStyle=None on
             // some Windows builds. Earlier attempts pulled Frames[0] which
@@ -2664,41 +2656,32 @@ namespace WpfApp
                 }
             }
 
-            _restoringWindowState=true;
-            if(settings.A75WindowMaximized) WindowState=WindowState.Maximized;
-            if (ShouldStartMinimized) WindowState=WindowState.Minimized;
-            _restoringWindowState=false;
             _windowStateReady=true;
         }
 
         public void Restore()
         {
-            // Show() on a closed Window throws InvalidOperationException; a
-            // tray double-click can race the exit path.
             if (_shuttingDown || _windowClosed) return;
-            Show();
-            if(WindowState==WindowState.Minimized) WindowState=settings.A75WindowMaximized?WindowState.Maximized:WindowState.Normal;
-            Activate();
-            Topmost = true;
-            Topmost = false;
-            Focus();
+            bool maximized=settings.A75WindowMaximized;
+            _restoringWindowState=true;
+            try
+            {
+                if(!IsVisible||WindowState==WindowState.Minimized)
+                    WindowState=maximized?WindowState.Maximized:WindowState.Normal;
+                ShowInTaskbar=true;ShowActivated=true;
+                Show();Activate();Focus();
+            }
+            finally{_restoringWindowState=false;}
         }
 
         private bool _windowStateReady, _restoringWindowState;
         private void Window_StateChanged(object sender, EventArgs e)
         {
-            if (_windowStateReady && !_restoringWindowState && WindowState!=WindowState.Minimized)
-            {
-                try { settings.A75WindowMaximized=WindowState==WindowState.Maximized; settings.Save(); }
-                catch(Exception ex){DebugLogger.Log("Window state save: "+ex.Message);}
-            }
-            bool maximized = WindowState == WindowState.Maximized;
-            OuterBorder.CornerRadius = maximized ? new CornerRadius(0) : new CornerRadius(12);
-            SidebarBorder.CornerRadius = maximized ? new CornerRadius(0) : new CornerRadius(0, 0, 0, 12);
-            MaximizeIcon.Kind = maximized
-                ? MaterialDesignThemes.Wpf.PackIconKind.WindowRestore
-                : MaterialDesignThemes.Wpf.PackIconKind.WindowMaximize;
-            System.Windows.Automation.AutomationProperties.SetName(MaximizeButton, maximized ? "Restore" : "Maximize");
+            if(_windowStateReady&&!_restoringWindowState)SaveWindowPlacement();
+            // Let the native frame meet the client area without transparent
+            // custom rounded corners, including while maximized.
+            if(OuterBorder is not null)OuterBorder.CornerRadius=new CornerRadius(0);
+            if(SidebarBorder is not null)SidebarBorder.CornerRadius=new CornerRadius(0);
         }
 
         private FrameworkElement? _helpTarget;
