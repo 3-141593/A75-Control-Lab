@@ -1,9 +1,8 @@
-﻿// Credit to: https://github.com/juv/vibranceGUI/blob/master/vibrance.GUI/common/WinEventHook.cs
+// Credit to: https://github.com/juv/vibranceGUI/blob/master/vibrance.GUI/common/WinEventHook.cs
 
-using Microsoft.Extensions.DependencyInjection;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Text;
+using Driver;
 
 namespace WpfApp.Hooks;
 
@@ -11,9 +10,6 @@ public class WinEventHookEventArgs : EventArgs
 {
     public uint ProcessId { get; set; }
     public required Process Process { get; set; }
-    public required string WindowText { get; set; }
-    public required string ProcessName { get; set; }
-    public required string MainWindowTitle { get; set; }
     public IntPtr Handle { get; set; }
 }
 
@@ -29,11 +25,11 @@ public sealed partial class WinEventHook
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool UnhookWinEvent(IntPtr hWinEventHook);
 
-    [DllImport("user32.dll")]
-    private static extern int GetWindowTextLength([In] IntPtr hWnd);
+    [LibraryImport("user32.dll")]
+    private static partial IntPtr GetForegroundWindow();
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    static extern int GetWindowTextA([In] IntPtr hWnd, [In, Out] StringBuilder lpString, [In] int nMaxCount);
+    internal static bool IsCurrentForeground(IntPtr window) =>
+        window != IntPtr.Zero && GetForegroundWindow() == window;
 
     [LibraryImport("user32.dll", SetLastError = true)]
     private static partial uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
@@ -48,61 +44,51 @@ public sealed partial class WinEventHook
     }
 
     public event EventHandler<WinEventHookEventArgs>? WinEventHookHandler;
-    readonly WinEventDelegate procDelegate = new(WinEventProc);
+    private readonly WinEventDelegate procDelegate;
 
-    private readonly IntPtr _winEventHookHandle;
+    public WinEventHook() => procDelegate = WinEventProc;
 
-    public WinEventHook()
+    private IntPtr _winEventHookHandle;
+
+    public void Start()
     {
-        _winEventHookHandle = SetWinEventHook(WinEvent.EventSystemForeground, WinEvent.EventSystemForeground, IntPtr.Zero, procDelegate, 0, 0, WinEvent.WineventOutofcontext);
+        if (_winEventHookHandle != IntPtr.Zero) return;
+        _winEventHookHandle = SetWinEventHook(WinEvent.EventSystemForeground,
+            WinEvent.EventSystemForeground, IntPtr.Zero, procDelegate, 0, 0,
+            WinEvent.WineventOutofcontext | 0x0002); // WINEVENT_SKIPOWNPROCESS
+        if (_winEventHookHandle == IntPtr.Zero)
+            DebugLogger.Log("Foreground hook registration failed.");
     }
 
     public void RemoveWinEventHook()
     {
-        try
-        {
-            bool result = UnhookWinEvent(_winEventHookHandle);
-            if (!result)
-            {
-                Console.WriteLine(new Exception("UnhookWinEvent(winEventHookHandle) failed. winEventHookHandle = " + _winEventHookHandle));
-            }
-        }
-        catch (Exception)
-        {
-            Console.WriteLine(new Exception("UnhookWinEvent(winEventHookHandle) failed."));
-        }
+        if (_winEventHookHandle == IntPtr.Zero) return;
+        if (!UnhookWinEvent(_winEventHookHandle))
+            DebugLogger.Log("Foreground hook removal failed.");
+        _winEventHookHandle = IntPtr.Zero;
     }
 
-    static void WinEventProc(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
+    private void WinEventProc(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
     {
-        GetWindowThreadProcessId(hwnd, out uint processId);
-        int windowTextLength = GetWindowTextLength(hwnd);
-        StringBuilder sb = new(windowTextLength + 1);
-        _ = GetWindowTextA(hwnd, sb, sb.Capacity);
-
         try
         {
-            using (Process p = Process.GetProcessById((int)processId))
+            // Focus can change again before an asynchronous event arrives.
+            if (!IsCurrentForeground(hwnd)) return;
+            GetWindowThreadProcessId(hwnd, out uint processId);
+            if (processId == 0 || processId == (uint)Environment.ProcessId) return;
+            using var p = Process.GetProcessById((int)processId);
+            // No synchronous window-title queries against other processes.
+            DispatchWinEventHookEvent(new WinEventHookEventArgs
             {
-                WinEventHookEventArgs e = new WinEventHookEventArgs
-                {
-                    Handle = hwnd,
-                    Process = p,
-                    ProcessId = processId,
-                    MainWindowTitle = p.MainWindowTitle,
-                    ProcessName = p.ProcessName,
-                    WindowText = sb.ToString()
-                };
-                App.ServiceProvider.GetRequiredService<WinEventHook>().DispatchWinEventHookEvent(e);
-            }
+                Handle = hwnd, Process = p, ProcessId = processId
+            });
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException) { } // process exited
+        catch (ArgumentException) { } // process exited
+        catch (Exception ex)
         {
-            // The process property is not defined because the process has exited or it does not have an identifier.
-        }
-        catch (ArgumentException)
-        {
-            // The process specified by the processId parameter is not running.
+            // Exceptions must never escape a native WinEvent callback.
+            DebugLogger.Log($"Foreground hook: {ex.Message}");
         }
     }
 

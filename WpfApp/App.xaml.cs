@@ -17,6 +17,9 @@ namespace WpfApp
     public partial class App : Application
     {
         private static ServiceProvider? serviceProvider;
+        // Keep cleanup from resolving (and creating) a new tray icon when
+        // startup failed before the main window was constructed.
+        internal static TrayIcon? CreatedTrayIcon;
         public static ServiceProvider ServiceProvider => serviceProvider ?? throw new NullReferenceException();
 
         public App()
@@ -160,15 +163,27 @@ namespace WpfApp
                 return;
             }
 
-            var mainWindow = ServiceProvider.GetRequiredService<MainWindow>();
-            if(WpfApp.MainWindow.ShouldStartMinimized)mainWindow.StartInTray();
-            else mainWindow.Show();
+            try
+            {
+                var mainWindow = ServiceProvider.GetRequiredService<MainWindow>();
+                if (WpfApp.MainWindow.ShouldStartMinimized) mainWindow.StartInTray();
+                else mainWindow.Show();
+                DebugLogger.Log("Main window initialization complete.");
+            }
+            catch (Exception ex) when (WpfApp.MainWindow.ShouldStartMinimized)
+            {
+                // A partially constructed login instance must not stay alive
+                // invisibly, holding the singleton lock and blocking manual open.
+                DebugLogger.Log($"Login startup initialization failed: {ex}");
+                Shutdown();
+            }
         }
 
         public static void Application_Exit()
         {
-            var icon = ServiceProvider.GetRequiredService<TrayIcon>();
-            icon?.Dispose();
+            try { CreatedTrayIcon?.Dispose(); }
+            catch (Exception ex) { DebugLogger.Log($"Tray shutdown: {ex.Message}"); }
+            CreatedTrayIcon = null;
         }
 
         private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
@@ -244,13 +259,13 @@ namespace WpfApp
             services.AddSingleton<WinEventHook>();
             services.AddSingleton<MainWindow>();
             services.AddSingleton<ProfileManager>();
-            services.AddSingleton<TrayIcon>();
-            // WebHID transport must be registered BEFORE KeyboardManager so
-            // DI injects it. The transport's WebView2 init runs async on
-            // the UI dispatcher; KeyboardManager.RefreshAsync (called from
-            // MainWindow.Loaded) waits for init before re-scanning.
-            services.AddSingleton<IGen2WebHidTransport, WebHid.WebHidTransport>();
-            services.AddSingleton<KeyboardManager>();
+            services.AddSingleton<TrayIcon>(sp =>
+                App.CreatedTrayIcon = new TrayIcon(sp.GetRequiredService<ProfileManager>()));
+            // Original A75 uses the guarded HID path. Do not instantiate the
+            // inherited Gen-2 WebHID browser, which starts WebView2 processes
+            // and shows a separate host window even in a tray-only launch.
+            // Both consumers accept a null optional transport.
+            services.AddSingleton<KeyboardManager>(_ => new KeyboardManager());
         }
     }
 }

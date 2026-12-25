@@ -98,7 +98,7 @@ internal sealed class A75SettingsPanel : UserControl
                 if(StartupShortcutHelper.StartupFileExists()!=on)throw new IOException("Windows startup registration did not change.");
                 Tell(on?"Startup enabled.":"Startup disabled.");
             });
-            body.Children.Add(Text("Starts minimized. The tray icon remains available. Keep the published executable in a permanent folder. The last maximized state is restored when opening the window."));
+            body.Children.Add(Text("Starts in the tray after Windows finishes starting (normally about 18 seconds or longer). Manual launches are immediate. Keep the published executable in a permanent folder. The last maximized state is restored when opening the window."));
             body.Children.Add(Text("Profile switching",18,true));
             autoSwitch=SwitchControl("Automatically switch profiles",profiles.SetA75AutoSwitchPreference);
             body.Children.Add(Text("Synchronize saved profiles selected from the sidebar, tray, hotkeys or foreground applications. Turning this off does not prevent manual Save & apply."));

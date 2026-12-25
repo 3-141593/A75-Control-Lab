@@ -198,7 +198,8 @@ namespace WpfApp
             // Lab fork does not migrate upstream startup entries.
             StartOnWindowsStartupToggle.IsChecked = StartupShortcutHelper.StartupFileExists();
             StartOnWindowsStartupToggle.IsEnabled = false; // hidden upstream panel; A75 settings owns startup
-            if (A75RgbTrial.Enabled && StartupShortcutHelper.StartupFileExists()) StartupShortcutHelper.SelfHealStartupRegistration();
+            // Only the Settings toggle may modify the Run entry. In particular,
+            // do not retarget it to a debug build or rewrite it during login.
             // A beta build records the opt-in, so moving on to a stable release
             // (which is newer than the beta) keeps the tester on the beta channel.
             // 2.7.2-beta.1/.2 only implied it, which dropped testers at 2.7.2.
@@ -242,8 +243,6 @@ namespace WpfApp
                 }
             };
 
-            WinEventHook.WinEventHookHandler += OnWinEventHook;
-
             KeyboardManager.ConnectedKeyboardChanged += OnConnectedKeyboardChanged;
             OnConnectedKeyboardChanged(KeyboardManager.KeyboardWithSpecs);
             if(A75RgbTrial.Enabled)
@@ -266,11 +265,14 @@ namespace WpfApp
             // scan from KeyboardManager's constructor likely ran before the
             // transport had finished initializing, so previously-permitted
             // gen-2 OEM devices wouldn't have reconnected.
-            _ = Task.Run(async () =>
+            if (_webHidTransport is not null || A75Safety.DetectEnabled)
             {
-                try { await KeyboardManager.RefreshAsync(); }
-                catch (Exception ex) { DebugLogger.Log($"MainWindow: post-init keyboard refresh failed — {ex.GetType().Name}: {ex.Message}"); }
-            });
+                _ = Task.Run(async () =>
+                {
+                    try { await KeyboardManager.RefreshAsync(); }
+                    catch (Exception ex) { DebugLogger.Log($"MainWindow: post-init keyboard refresh failed — {ex.GetType().Name}: {ex.Message}"); }
+                });
+            }
         }
 
         private void OnGen2WebHidConsentNeeded(int vid, int pid)
@@ -1797,15 +1799,18 @@ namespace WpfApp
 
         private void OnWinEventHook(object? sender, WinEventHookEventArgs e)
         {
-            // WinEventProc is invoked on a background thread (WineventOutofcontext).
-            // Resolve the path here while we are still inside WinEventProc's using(Process)
-            // block, then marshal all UI / ProfileManager work to the UI thread.
-            if (e.ProcessId == (uint)Environment.ProcessId) return;
+            // Out-of-context WinEvents are delivered on the registering
+            // thread (our dispatcher). Ignore incomplete startup and focus
+            // events when no process rules exist, before querying a process.
+            if (!_windowStateReady || _shuttingDown ||
+                e.ProcessId == (uint)Environment.ProcessId ||
+                !ProfileManager.Profiles.Any(p => p.ProcessTriggers.Length > 0)) return;
             var path = e.Process.GetPathFromProcessId();
             if (string.IsNullOrWhiteSpace(path)) return;
             Dispatcher.BeginInvoke(() =>
             {
-                if (_shuttingDown || detailsProfile is not null || processSelectorWindow is not null ||
+                if (_shuttingDown || !WpfApp.Hooks.WinEventHook.IsCurrentForeground(e.Handle) ||
+                    detailsProfile is not null || processSelectorWindow is not null ||
                     System.Windows.Interop.ComponentDispatcher.IsThreadModal) return;
                 // If no profiles have process triggers configured, do nothing.
                 // Without this guard the default-profile fallback fires on every focus
@@ -1833,6 +1838,8 @@ namespace WpfApp
         protected override void OnClosed(EventArgs e)
         {
             _windowClosed = true;
+            WinEventHook.WinEventHookHandler -= OnWinEventHook;
+            WinEventHook.RemoveWinEventHook();
             placementSaveTimer.Stop();
             WpfApp.Macros.A75MacroStore.BeforeDelete-=RestoreDeletedMacroAssignments;
             macroRuntime.Dispose();
@@ -2657,6 +2664,8 @@ namespace WpfApp
             }
 
             _windowStateReady=true;
+            WinEventHook.WinEventHookHandler += OnWinEventHook;
+            WinEventHook.Start();
         }
 
         public void Restore()

@@ -25,7 +25,6 @@ public partial class Program
     [STAThread]
     public static void Main(string[] args)
     {
-        SliderScrub.Register();
         if (args.Any(a => a is not ("--a75-protocol-preview" or "--a75-detect" or "--a75-rgb-test" or "--start-minimized" or "--verbose-log" or "--a75-offline")))
         {
             System.Windows.MessageBox.Show("Unsupported launch option. Use A75 Control Lab or Run-Offline.cmd.");
@@ -33,10 +32,15 @@ public partial class Program
         }
         if (args.Contains("--a75-protocol-preview"))
         {
+            SliderScrub.Register();
             var previewApp = new System.Windows.Application();
             previewApp.Run(new System.Windows.Window { Title=$"A75 Control Lab v{UpdateChecker.CurrentLabel} — Offline editor", Width=1120, Height=860, MinWidth=680, MinHeight=530, Content=new A75ProtocolPreview() });
             return;
         }
+        // Wait before claiming the singleton or initializing WPF. A manual
+        // launch during the delay can start immediately and wins the mutex.
+        bool loginLaunch = args.Contains("--start-minimized");
+        if (loginLaunch && !StartupGate.AllowLoginLaunch(MutexName)) return;
         using var mutex = new Mutex(true, MutexName, out bool createdNew);
         if (!createdNew)
         {
@@ -49,11 +53,20 @@ public partial class Program
         // Hardware mode by default; no startup configuration writes. Explicit offline/detect modes remain.
         Driver.A75RgbTrial.Enabled = !args.Contains("--a75-offline") && !args.Contains("--a75-detect");
         Driver.A75Safety.DetectEnabled = args.Contains("--a75-detect");
-        if (args.Contains("--start-minimized")) MainWindow.ShouldStartMinimized = true;
-        App app = new();
-        app.InitializeComponent();
-        app.Run();
-        App.Application_Exit();
+        MainWindow.ShouldStartMinimized = loginLaunch;
+        try
+        {
+            SliderScrub.Register();
+            App app = new();
+            app.InitializeComponent();
+            app.Run();
+        }
+        catch (Exception ex) when (loginLaunch)
+        {
+            // Do not open a blocking error dialog during unattended login.
+            Driver.DebugLogger.Log($"Login startup failed: {ex}");
+        }
+        finally { App.Application_Exit(); }
     }
 
     /// <summary>
